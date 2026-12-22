@@ -256,27 +256,90 @@ echo "faxsms: fax_global=3 mod=$mod $tbl";
     return (r.stdout + r.stderr).strip()
 
 
-def ensure_oauth(port) -> dict | None:
-    """Register + enable one OAuth client (password grant, client_secret_post)."""
+def ensure_api_globals(port, app, dbhost):
+    """Turn on the REST/FHIR/Portal APIs, the OAuth password grant, and the patient
+    portal in globals, and point site_addr_oath / portal addresses at this build.
+    Without these, /oauth2/.../registration 404s or returns 'API is disabled' and the
+    portal login fails. Each global is its own statement (a single multi-row INSERT
+    rolls ALL rows back if any one is rejected, which silently left the APIs off)."""
+    base = f"http://localhost:{port}"
+    pairs = [
+        ("rest_api", "1"), ("rest_fhir_api", "1"), ("rest_portal_api", "1"),
+        ("oauth_password_grant", "1"),
+        ("portal_onsite_two_enable", "1"), ("portal_onsite_enable", "1"),
+        ("site_addr_oath", base),
+        ("portal_onsite_two_address", base + "/portal"),
+    ]
+    sql = "".join(
+        f"INSERT INTO globals (gl_name,gl_index,gl_value) VALUES ('{n}',0,'{v}') "
+        f"ON DUPLICATE KEY UPDATE gl_value='{v}';\n" for n, v in pairs)
+    r = dexec(dbhost_to_db(port), ["sh", "-lc",
+              "mysql -uroot -proot openemr <<'SQL'\n" + sql + "SQL"])
+    # Globals are cached per worker; restart the app so the new values take effect.
+    subprocess.run(["docker", "restart", app], capture_output=True, text=True, timeout=120)
+    _wait_http(port, 180)
+    return "api+portal globals set; app restarted" if r.returncode == 0 else f"globals err: {r.stderr[:120]}"
+
+
+def dbhost_to_db(port):
+    """DB container name for a port (globals writes go to the DB container)."""
+    return TARGETS[port][1]
+
+
+def _wait_http(port, timeout=180):
+    url = f"http://127.0.0.1:{port}/interface/login/login.php?site=default"
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *a): return None
+            urllib.request.build_opener(NoRedirect).open(url, timeout=10)
+            return True
+        except urllib.error.HTTPError:
+            return True          # a 302/200 both mean the web root is answering
+        except Exception:
+            time.sleep(3)
+    return False
+
+
+def ensure_oauth(port, pw) -> dict | None:
+    """Register + enable one OAuth client, then VERIFY it by fetching a password-grant
+    access token. Returns a dict with client_id/client_secret and token_ok=True only
+    when a real access_token came back."""
     body = json.dumps({
         "application_type": "private", "client_name": "AMENDER",
         "token_endpoint_auth_method": "client_secret_post",
         "scope": "openid offline_access api:oemr api:port user/patient.read user/patient.write",
         "redirect_uris": ["http://localhost/callback"],
         "grant_types": ["password", "refresh_token"]}).encode()
-    url = f"http://127.0.0.1:{port}/oauth2/default/registration"
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    reg_url = f"http://127.0.0.1:{port}/oauth2/default/registration"
+    req = urllib.request.Request(reg_url, data=body, headers={"Content-Type": "application/json"})
     try:
-        resp = urllib.request.urlopen(req, timeout=20)
-        j = json.loads(resp.read())
+        j = json.loads(urllib.request.urlopen(req, timeout=20).read())
     except Exception as e:
-        return {"error": str(e)}
-    cid = j.get("client_id")
+        return {"error": str(e), "token_ok": False}
+    cid, csec = j.get("client_id"), j.get("client_secret")
+    if not cid:
+        return {"error": "no client_id", "token_ok": False}
     # enable it in the DB
     app, db, dbhost = TARGETS[port]
     dexec(db, ["sh", "-lc",
                f"mysql -uroot -proot openemr -e \"UPDATE oauth_clients SET is_enabled=1 WHERE client_id='{cid}'\""])
-    return {"client_id": cid, "client_secret": j.get("client_secret")}
+    # verify: password-grant token
+    tok_data = urllib.parse.urlencode({
+        "grant_type": "password", "client_id": cid, "client_secret": csec,
+        "scope": "openid offline_access api:oemr user/patient.read",
+        "user_role": "users", "username": "admin", "password": pw}).encode()
+    tok_url = f"http://127.0.0.1:{port}/oauth2/default/token"
+    treq = urllib.request.Request(tok_url, data=tok_data,
+                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+    token_ok = False
+    try:
+        tj = json.loads(urllib.request.urlopen(treq, timeout=20).read())
+        token_ok = bool(tj.get("access_token"))
+    except Exception as e:
+        j["token_error"] = str(e)
+    return {"client_id": cid, "client_secret": csec, "token_ok": token_ok}
 
 
 def provision(port, pw):
@@ -295,16 +358,21 @@ def provision(port, pw):
     # 4d optional modules: Fax/SMS (disposeDocument file-read class)
     fax = ensure_faxsms(port, app, dbhost)
     log(port, f"4d faxsms: {fax}")
-    # 4c OAuth client (API bugs only)
-    oc = ensure_oauth(port)
+    # 4e enable REST/FHIR/Portal APIs + OAuth password grant + portal (needed by 4c/portal)
+    gl = ensure_api_globals(port, app, dbhost)
+    log(port, f"4e api/portal globals: {gl}")
+    # 4c OAuth client + token verification (API bugs only)
+    oc = ensure_oauth(port, pw)
+    oauth_ok = bool(oc and oc.get("client_id") and oc.get("token_ok"))
     if oc and oc.get("client_id"):
-        log(port, f"4c oauth: client_id={oc['client_id']}")
+        log(port, f"4c oauth: client_id={oc['client_id']} token_ok={oc.get('token_ok')}")
         # persist to a provisioning record (NOT a password file)
         rec = ROOT / "logs" / f"oauth_{port}.json"
         rec.write_text(json.dumps(oc, indent=2))
     else:
         log(port, f"4c oauth: {oc}")
-    log(port, f"=== done port {port} ===")
+    log(port, f"=== done port {port} (oauth_ok={oauth_ok}) ===")
+    return oauth_ok
 
 
 def main():
@@ -316,7 +384,10 @@ def main():
         sys.exit("AMENDER_PASSWORD not set")
     if a.port not in TARGETS:
         sys.exit(f"unknown port {a.port}")
-    provision(a.port, pw)
+    oauth_ok = provision(a.port, pw)
+    # Non-zero exit when OAuth/API did not truly work, so the installer records
+    # provisioned:false rather than claiming success.
+    sys.exit(0 if oauth_ok else 4)
 
 
 if __name__ == "__main__":

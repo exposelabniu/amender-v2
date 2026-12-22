@@ -110,9 +110,12 @@ if __name__ == "__main__":
     ap.add_argument("--base", default="http://127.0.0.1:8085")
     a = ap.parse_args()
     dbs.snapshot(a.port, ["patient_data", "patient_access_onsite"])
+    s = None
     try:
         provision_patient(a.port, 900100, "amndrA", "pass", "amndrA@example.com")
         s = portal_login(a.base, "amndrA", "pass", "amndrA@example.com")
         print("[+] portal login:", "OK" if s else "FAILED")
     finally:
         dbs.restore(a.port, ["patient_data", "patient_access_onsite"])
+    # Non-zero exit on failure so the installer marks the build not-provisioned.
+    sys.exit(0 if s else 5)

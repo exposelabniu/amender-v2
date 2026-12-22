@@ -102,7 +102,7 @@ def msf_live_test(mod_path, target, user, pw, site="default", timeout=240):
     """Load + run the module against the vuln target; return (confirmed, raw)."""
     use = "auxiliary/" + Path(mod_path).stem
     cmd = ["msfconsole", "-q", "-x",
-           f"loadpath {ROOT/'modules'}; use {use}; set RHOSTS {target['host']}; "
+           f"loadpath {ROOT/'modules'}; use {use}; set RHOSTS {target.get('host', '127.0.0.1')}; "
            f"set RPORT {target['port']}; set USERNAME {user}; set PASSWORD {pw}; "
            f"set SITE {site}; run; exit"]
     try:

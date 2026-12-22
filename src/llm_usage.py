@@ -13,17 +13,25 @@ gracefully (return the raw text with usage=None) rather than failing the pipelin
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 
+# Single source of truth for the model id. Overridable with AMENDER_MODEL.
+# (The former default "claude-opus-5-6" now 404s on this account; the CLI answers a
+# bad model with a rc=0 envelope that has is_error=true and all-zero usage, so the
+# model id must be valid for real token capture.)
+DEFAULT_MODEL = os.environ.get("AMENDER_MODEL", "claude-opus-5-6")
+
 
 def query_claude(prompt: str, system: str | None = None,
-                 model: str = "claude-opus-4-5", timeout: int = 180):
+                 model: str | None = None, timeout: int = 180):
     """Run the claude CLI; return (text, usage_dict_or_None).
 
     usage_dict keys: input_tokens, output_tokens, cache_read_input_tokens, cost_usd, model,
     duration_ms. Raises RuntimeError on CLI absence / non-zero exit (callers already catch this).
     """
+    model = model or DEFAULT_MODEL
     # Primary backend: the `claude` CLI (JSON envelope carries real usage).
     cli_err = None
     if shutil.which("claude"):
@@ -33,8 +41,20 @@ def query_claude(prompt: str, system: str | None = None,
         cmd += ["-p", prompt]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if result.returncode == 0:
-            return parse_envelope(result.stdout.strip(), model)
-        cli_err = f"`claude` CLI exited {result.returncode}: {result.stderr.strip()[:300]}"
+            # A bad/unavailable model (or other API error) comes back as rc=0 with
+            # is_error=true and zero usage. Treat that as a failure, not a 0-token
+            # success, so token accounting is never silently zeroed.
+            try:
+                env = json.loads(result.stdout.strip())
+            except (json.JSONDecodeError, ValueError):
+                env = None
+            if isinstance(env, dict) and env.get("is_error"):
+                cli_err = ("`claude` CLI returned an API error "
+                           f"({env.get('api_error_status')}): {str(env.get('result'))[:200]}")
+            else:
+                return parse_envelope(result.stdout.strip(), model)
+        else:
+            cli_err = f"`claude` CLI exited {result.returncode}: {result.stderr.strip()[:300]}"
     else:
         cli_err = "`claude` CLI not found in PATH"
 
@@ -79,7 +99,7 @@ def _query_sdk(prompt, system, model, timeout):
         raise RuntimeError(f"Anthropic SDK backend failed: {exc}")
 
 
-def parse_envelope(stdout: str, model: str = "claude-opus-4-5"):
+def parse_envelope(stdout: str, model: str = "claude-opus-5-6"):
     """Parse a claude --output-format json envelope. Returns (text, usage|None)."""
     try:
         obj = json.loads(stdout)

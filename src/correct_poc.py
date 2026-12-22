@@ -11,7 +11,7 @@ Usage:
     python3 correct_poc.py <poc_path> <error_log_path> [--cve CVE-XXXX-XXXXX]
                            [--target http://...] [--user admin] [--site default]
                            [--probe-file /etc/passwd] [--max-iter 50]
-                           [--model claude-opus-4-5]
+                           [--model claude-opus-5-6]
 
 Exit codes (mirrors run_poc.py contract):
     0  CONFIRMED   — a corrected PoC reached CONFIRMED within the iteration budget
@@ -99,7 +99,7 @@ def _check_claude_cli() -> None:
         sys.exit(3)
 
 
-def _query_llm(user_message: str, model: str = "claude-opus-4-5"):
+def _query_llm(user_message: str, model: str = "claude-opus-5-6"):
     """
     Send a prompt to the `claude` CLI in non-interactive (print) mode, capturing token usage.
     The system instructions are prepended to the user message because the `claude -p` interface
@@ -227,7 +227,7 @@ def correction_loop(
     password: str,
     probe_file: str,
     site: str,
-    model: str = "claude-opus-4-5",
+    model: str = "claude-opus-5-6",
     max_iter: int = 50,
     usage_sink=None,
 ) -> int:
@@ -427,7 +427,7 @@ def main() -> None:
     parser.add_argument("--user",       default="admin",               help="OpenEMR username")
     parser.add_argument("--site",       default="default",             help="OpenEMR site ID")
     parser.add_argument("--probe-file", default="/etc/passwd",         help="File to read")
-    parser.add_argument("--model",      default="claude-opus-4-5",     help="Claude model to use")
+    parser.add_argument("--model",      default="claude-opus-5-6",     help="Claude model to use")
     parser.add_argument("--max-iter",   type=int, default=50,          help="Max correction iterations")
     args = parser.parse_args()
 

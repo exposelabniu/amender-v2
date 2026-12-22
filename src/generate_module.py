@@ -129,7 +129,7 @@ Output ONLY the Ruby source code -- nothing else.
 def _query_llm(
     system: str,
     user: str,
-    model: str = "claude-opus-4-5",
+    model: str = "claude-opus-5-6",
     timeout: int = 180,
 ):
     """
@@ -266,8 +266,8 @@ def main() -> None:
                         help="Output directory for the generated .rb file (default: modules/)")
     parser.add_argument("--poc-path", default=None, dest="poc_path",
                         help="Path to the PoC file (auto-resolved from config EDB if omitted)")
-    parser.add_argument("--model",    default="claude-opus-4-5",
-                        help="claude CLI model to use (default: claude-opus-4-5)")
+    parser.add_argument("--model",    default="claude-opus-5-6",
+                        help="claude CLI model to use (default: claude-opus-5-6)")
     parser.add_argument("--timeout",  type=int, default=180,
                         help="LLM call timeout in seconds (default: 180)")
     args = parser.parse_args()

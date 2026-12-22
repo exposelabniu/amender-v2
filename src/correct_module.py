@@ -12,7 +12,7 @@ Usage:
                               [--cve CVE-XXXX-XXXXX]
                               [--msftidy /path/to/msftidy.rb]
                               [--max-iter 20]
-                              [--model claude-opus-4-5]
+                              [--model claude-opus-5-6]
 
 Exit codes:
     0   CONFIRMED  — both gates pass within the iteration budget
@@ -368,7 +368,7 @@ def main() -> None:
                         help="File containing the gate failure output (optional)")
     parser.add_argument("--cve",      default="CVE-UNKNOWN",    help="CVE identifier")
     parser.add_argument("--msftidy",  default=None,             help="Explicit path to msftidy.rb")
-    parser.add_argument("--model",    default="claude-opus-4-5", help="Claude model to use")
+    parser.add_argument("--model",    default="claude-opus-5-6", help="Claude model to use")
     parser.add_argument("--max-iter", type=int, default=20,     help="Max correction iterations")
     args = parser.parse_args()
 

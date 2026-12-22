@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = "python3"
-MODEL = os.environ.get("AMENDER_MODEL", "claude-opus-4-5")
+MODEL = os.environ.get("AMENDER_MODEL", "claude-opus-5-6")
 MAX_M3 = int(os.environ.get("AMENDER_MAX_M3", "8"))
 MAX_M5 = int(os.environ.get("AMENDER_MAX_M5", "8"))
 

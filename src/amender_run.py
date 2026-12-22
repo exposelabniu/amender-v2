@@ -253,7 +253,7 @@ def main():
             try:
                 correct_module.correction_loop(
                     Path(module_path), "ruby -c / msftidy gate failed", cve=cve,
-                    msftidy_path=None, model="claude-opus-4-5",
+                    msftidy_path=None, model="claude-opus-5-6",
                     max_iter=CORRECTION_CAP - m0 - m3, usage_sink=usage)
             except Exception as e:
                 print(f"[{cve}] M5 backend error: {e}")

@@ -56,6 +56,15 @@ def write_entry(
     # Optional overrides — callers may pre-compute these; if omitted, generated here.
     timestamp: str = None,
     input_state_sha: str = None,
+    # Optional model-usage fields (from llm_usage.usage_fields). Accepted and persisted
+    # so per-stage token usage is logged; absent for non-LLM stages. **extra keeps the
+    # logger forward-compatible instead of raising TypeError on an unknown kwarg.
+    input_tokens=None,
+    output_tokens=None,
+    cache_read_input_tokens=None,
+    llm_model=None,
+    llm_cost_usd=None,
+    **extra,
 ) -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     entry = {
@@ -70,6 +79,12 @@ def write_entry(
         "llm_diagnosis":  llm_diagnosis,
         "change_made":    change_made,
         "result":         result,
+        "input_tokens":   input_tokens,
+        "output_tokens":  output_tokens,
+        "cache_read_input_tokens": cache_read_input_tokens,
+        "llm_model":      llm_model,
+        "llm_cost_usd":   llm_cost_usd,
     }
+    entry.update(extra)
     with open(LOG_FILE, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")

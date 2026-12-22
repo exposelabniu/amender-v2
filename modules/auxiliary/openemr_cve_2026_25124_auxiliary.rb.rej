@@ -1,0 +1,8 @@
+--- a/module.rb
++++ b/module.rb
+@@ -249,5 +249,3 @@
+     print_good("Exported message list saved to: #{path}")
+   end
+ end
+-
+-I attempted to save it to `/home/rezwan/amender-v2/openemr_cve_2026_25124_auxiliary.rb` but the write needs your approval. Grant the permission and I'll write it, or copy the source above directly.

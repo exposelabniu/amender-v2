@@ -419,6 +419,19 @@ def main() -> None:
         **usage_fields(llm_usage),
     )
 
+    # Emit the M4 model usage on a machine-readable line so the orchestrator can fold
+    # these tokens into the per-CVE UsageAccumulator (M4 runs as a subprocess, so its
+    # usage would otherwise be lost and the per-run token total would undercount).
+    _u = llm_usage or {}
+    print("AMENDER_M4_USAGE=" + json.dumps({
+        "input_tokens": _u.get("input_tokens"),
+        "output_tokens": _u.get("output_tokens"),
+        "cache_read_input_tokens": _u.get("cache_read_input_tokens"),
+    }))
+    # Emit the exact freshly-written module path so the orchestrator live-tests THIS
+    # file (never a pre-existing one). Only printed when a module was actually written.
+    print("AMENDER_M4_MODULE=" + str(module_path))
+
     sys.exit(exit_code)
 
 

@@ -82,16 +82,26 @@ def run_poc(poc_path, target, user, pw, probe, site="default", timeout=120,
 
 
 def build_module(cve):
+    """Run M4 module synthesis. Returns (module_path, built, m4_usage|None).
+    m4_usage is the real model usage M4 reported on its AMENDER_M4_USAGE line, so the
+    orchestrator can fold M4 tokens into the per-CVE accumulator (M4 is a subprocess)."""
     cfg = ROOT / "data" / f"{slug_of(cve)}.json"
     r = subprocess.run([PY, str(ROOT / "src" / "generate_module.py"),
-                        "--config", str(cfg), "--out", str(ROOT / "modules")],
+                        "--config", str(cfg), "--out", str(ROOT / "modules" / "auxiliary")],
                        capture_output=True, text=True, timeout=180)
-    m = re.search(r"modules/\S+\.rb", r.stdout + r.stderr)
-    # fall back to the conventional path
-    s = slug_of(cve)
-    for p in (ROOT / "modules" / "auxiliary").glob(f"openemr_{s}_*.rb"):
-        return str(p), (r.returncode == 0)
-    return (m.group(0) if m else None), (r.returncode == 0)
+    out = r.stdout + r.stderr
+    m4_usage = None
+    mu = re.search(r"AMENDER_M4_USAGE=(\{.*\})", out)
+    if mu:
+        try:
+            m4_usage = json.loads(mu.group(1))
+        except json.JSONDecodeError:
+            m4_usage = None
+    # Use the EXACT module M4 just wrote (never a pre-existing/committed file). If M4
+    # didn't emit a path (e.g. it failed before writing), there is no module to test.
+    mm = re.search(r"AMENDER_M4_MODULE=(\S+\.rb)", out)
+    module_path = mm.group(1) if mm else None
+    return module_path, (r.returncode == 0), m4_usage
 
 
 def ruby_syntax_ok(mod_path):
@@ -243,9 +253,16 @@ def main():
             print(f"[{cve}] patched-ref :{patched['port']} confirmed={pv} -> patched_fail={patched_fail}")
         # ---- M4: build the module ONLY NOW ----
         print(f"[{cve}] PoC confirmed live -> building module (M4)")
-        module_path, built = build_module(cve)
+        module_path, built, m4_usage = build_module(cve)
+        # Fold M4's real model usage into the per-CVE accumulator so the per-run token
+        # total covers M4 synthesis, not just M3/M5 correction. (M0 is deterministic
+        # provisioning and makes no model call, so it contributes no tokens.)
+        usage.add(m4_usage)
+        rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
         msftidy_pass = ruby_syntax_ok(module_path)
-        print(f"[{cve}] module={module_path} ruby_syntax_ok={msftidy_pass}")
+        print(f"[{cve}] module={module_path} ruby_syntax_ok={msftidy_pass} "
+              f"m4_tokens_in={(m4_usage or {}).get('input_tokens')} "
+              f"m4_tokens_out={(m4_usage or {}).get('output_tokens')}")
         # ---- M5: module correction when the syntax/msftidy gate fails ----
         if module_path and not msftidy_pass and (m0 + m3 + m5) < CORRECTION_CAP:
             print(f"[{cve}] module gate failed -> M5 correction")
@@ -275,18 +292,19 @@ def main():
                msftidy_pass=msftidy_pass, module_path=module_path, refused=refused,
                input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
                wall_seconds=round(time.time() - t0, 1),
-               patched_version=(patched or {}).get("version"),
                fail_reason=rec.get("fail_reason", "") if not vuln_pass else "")
-    return _finish(rec)
+    return _finish(rec, patched_version=(patched or {}).get("version"))
 
 
-def _finish(rec):
+def _finish(rec, patched_version=None):
     path = run_logger.write(rec)
     print(f"[{rec['cve']}] outcome={rec['outcome']} -> {path}")
-    # Package a per-CVE evidence bundle (never let packaging break a run).
+    # Package a per-CVE evidence bundle (never let packaging break a run). The
+    # patched reference version is passed through for the bundle only -- it is not
+    # part of the run_logger JSONL schema.
     try:
         import package_cve
-        out = package_cve.package(rec, patched_version=rec.get("patched_version"))
+        out = package_cve.package(rec, patched_version=patched_version)
         if out:
             print(f"[{rec['cve']}] packaged -> {out}")
     except Exception as e:  # noqa: BLE001

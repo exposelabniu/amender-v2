@@ -129,6 +129,9 @@ fi
 # ======================================================================
 if [[ "$SOURCE" == docker:* ]]; then
   IMG="${SOURCE#docker:}"
+  # The image's entrypoint chmods all ~64k web-root files on first boot. On overlay2 each chmod
+  # copies the file up to the container layer (hours on a slow disk). The "webroot" named volume
+  # is filled by Docker from the image's own web root, so the chmod happens in place instead.
   mkdir -p "$COMPOSE_DIR"
   cat > "$COMPOSE_DIR/docker-compose.yml" <<YML
 services:
@@ -150,7 +153,7 @@ services:
     container_name: ${APP_C}
     restart: unless-stopped
     depends_on: { ${DB_HOST}: { condition: service_healthy } }
-    ports: [ "${PORT}:80" ]
+    ports: [ "127.0.0.1:${PORT}:80" ]
     environment:
       MYSQL_HOST: ${DB_HOST}
       MYSQL_ROOT_PASS: root
@@ -158,8 +161,9 @@ services:
       MYSQL_PASS: openemr
       OE_USER: admin
       OE_PASS: pass
+    volumes: [ "webroot:/var/www/localhost/htdocs/openemr" ]
     networks: [ net ]
-volumes: { ${DB_C}-data: {} }
+volumes: { ${DB_C}-data: {}, webroot: {} }
 networks: { net: { driver: bridge } }
 YML
   log "bringing up official-image stack (auto-install can take several minutes)..."
@@ -259,7 +263,7 @@ services:
     container_name: ${APP_C}
     restart: unless-stopped
     depends_on: { ${DB_HOST}: { condition: service_healthy } }
-    ports: [ "${PORT}:80" ]
+    ports: [ "127.0.0.1:${PORT}:80" ]
     volumes: [ "${SRC_DIR}:/var/www/html" ]
     networks: [ net ]
 volumes: { ${DB_C}-data: {} }

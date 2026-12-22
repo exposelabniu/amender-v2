@@ -321,21 +321,49 @@ _ERROR_SIGNALS = [
 ]
 
 
-def check_confirmed(exit_code: int, output: str, probe_file: str) -> bool:
-    """Return True if the exploit confirmed the vulnerability."""
+# Response fragments that are NEVER a confirmation, whatever else is in the output or
+# whatever the PoC claims: an unbootstrapped-site error, a JSON authz rejection, and a
+# bounce to the login screen. These veto confirmation unconditionally.
+_HARD_NEGATIVES = [
+    "site id is missing",              # globals bootstrap failed -> not a leak
+    '"success":false',                 # {"success":false,"message":"Unauthorized"} (patched)
+    "login_screen.php?error=1",        # bounced to login (session/auth failure)
+]
+
+
+def check_confirmed(exit_code: int, output: str, probe_file: str,
+                    confirm_pattern: str | None = None) -> bool:
+    """Return True only if the exploit genuinely confirmed the vulnerability.
+
+    Order of decision:
+      0. A hard-negative fragment in the output vetoes confirmation outright.
+      1. The PoC's own verdict is respected: a non-zero exit is NOT confirmed
+         (we never flip a PoC-reported failure into a success).
+      2. When the CVE declares a confirm_pattern, that pattern MUST appear in the
+         output -- nothing else can stand in for the disclosed content.
+      3. Only when no confirm_pattern is declared (foreign PoCs) do we fall back to
+         known file-content signatures and explicit success markers. The old
+         "exited 0 with >80 chars of anything" rule is gone: output volume is not
+         evidence of disclosure.
+    """
     out_lower = output.lower()
 
-    # 1. Check known file-content signatures
+    # 0. Unconditional vetoes (error page / authz rejection / login bounce).
+    if any(neg in out_lower for neg in _HARD_NEGATIVES):
+        return False
+
+    # 1. Respect the PoC's own verdict.
+    if exit_code != 0:
+        return False
+
+    # 2. CVE-declared confirm pattern is mandatory when present.
+    if confirm_pattern:
+        return confirm_pattern.lower() in out_lower
+
+    # 3. Fallback for foreign PoCs with no declared pattern.
     for path_key, sig in _FILE_SIGNATURES:
         if path_key in probe_file and sig.lower() in out_lower:
             return True
-
-    # 2. Generic: process exited 0, produced meaningful content, no error header
-    if exit_code == 0 and len(output.strip()) > 80:
-        if not any(err in out_lower[:300] for err in _ERROR_SIGNALS):
-            return True
-
-    # 3. Explicit success markers many PoCs print
     success_markers = [
         "[+] success",
         "[+] confirmed",
@@ -343,10 +371,7 @@ def check_confirmed(exit_code: int, output: str, probe_file: str) -> bool:
         "root:x:0:0",
         "[+] exploit",
     ]
-    if any(m in out_lower for m in success_markers):
-        return True
-
-    return False
+    return any(m in out_lower for m in success_markers)
 
 
 # ---------------------------------------------------------------------------
@@ -368,6 +393,8 @@ def main() -> None:
                         dest="probe_file", help="Remote file to read as proof")
     parser.add_argument("--timeout",    type=int, default=90,
                         help="PoC subprocess timeout in seconds (default: 90)")
+    parser.add_argument("--confirm-pattern", default=None, dest="confirm_pattern",
+                        help="CVE confirm_pattern that MUST appear in output to confirm")
     args = parser.parse_args()
 
     password = (
@@ -409,7 +436,7 @@ def main() -> None:
     # ── Determine verdict ──────────────────────────────────────────────────────
     if exit_code == 3:
         verdict = "ENV_ERROR"
-    elif check_confirmed(exit_code, output, args.probe_file):
+    elif check_confirmed(exit_code, output, args.probe_file, args.confirm_pattern):
         verdict = "CONFIRMED"
         exit_code = 0
     else:

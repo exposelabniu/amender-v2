@@ -61,7 +61,8 @@ def select_poc(cve, cfg):
     return None, None
 
 
-def run_poc(poc_path, target, user, pw, probe, site="default", timeout=120):
+def run_poc(poc_path, target, user, pw, probe, site="default", timeout=120,
+            confirm_pattern=None):
     """Run a PoC against one target. Returns (confirmed, exit_code, signal)."""
     env = dict(os.environ, AMENDER_PASSWORD=pw,
                AMENDER_VULN_PORT=str(target["port"]),
@@ -69,6 +70,8 @@ def run_poc(poc_path, target, user, pw, probe, site="default", timeout=120):
     cmd = [PY, str(ROOT / "src" / "run_poc.py"), "--poc", poc_path,
            "--target", target["base_url"], "--user", user, "--password", pw,
            "--site", site, "--probe-file", probe]
+    if confirm_pattern:
+        cmd += ["--confirm-pattern", confirm_pattern]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
@@ -98,8 +101,17 @@ def ruby_syntax_ok(mod_path):
     return r.returncode == 0 and "Syntax OK" in r.stdout
 
 
-def msf_live_test(mod_path, target, user, pw, site="default", timeout=240):
-    """Load + run the module against the vuln target; return (confirmed, raw)."""
+# Response fragments that veto a module confirmation regardless of what it prints.
+_MSF_HARD_NEGATIVES = ("site id is missing", '"success":false', "login_screen.php?error=1")
+
+
+def msf_live_test(mod_path, target, user, pw, site="default", timeout=240,
+                  confirm_pattern=None):
+    """Load + run the module against the vuln target; return (confirmed, raw).
+
+    When the CVE declares a confirm_pattern, the module's output MUST contain it
+    (the disclosed content), not merely a self-printed '[+] confirmed' banner. A
+    hard-negative fragment (authz rejection / site error / login bounce) vetoes."""
     use = "auxiliary/" + Path(mod_path).stem
     cmd = ["msfconsole", "-q", "-x",
            f"loadpath {ROOT/'modules'}; use {use}; set RHOSTS {target.get('host', '127.0.0.1')}; "
@@ -112,7 +124,13 @@ def msf_live_test(mod_path, target, user, pw, site="default", timeout=240):
     except FileNotFoundError:
         return None, "msfconsole not installed"
     out = r.stdout + r.stderr
-    ok = bool(re.search(r"\[\+\].*(confirm|CONFIRMED|vulnerable|disclosed)", out, re.I))
+    low = out.lower()
+    if any(neg in low for neg in _MSF_HARD_NEGATIVES):
+        ok = False
+    elif confirm_pattern:
+        ok = confirm_pattern.lower() in low
+    else:
+        ok = bool(re.search(r"\[\+\].*(confirm|CONFIRMED|vulnerable|disclosed)", out, re.I))
     return ok, out[-400:]
 
 
@@ -150,6 +168,7 @@ def main():
     user = USERMAP.get(identity, "admin")
     probe = cfg.get("default_filepath") or ("/etc/passwd" if cfg.get("vuln_class") == "file_read"
                                             else "AMNDRMARKER")
+    confirm_pattern = cfg.get("confirm_pattern")
 
     m0 = m3 = m5 = 0
     usage = UsageAccumulator()          # accumulates REAL tokens across M0/M3/M5 model calls
@@ -177,7 +196,7 @@ def main():
             continue
         # ---- PoC LIVE-TEST (before any module) ----
         print(f"[{cve}] live-testing PoC on vuln :{vuln['port']} (before building module)")
-        vuln_pass, poc_exit, sig = run_poc(poc_path, vuln, user, pw, probe)
+        vuln_pass, poc_exit, sig = run_poc(poc_path, vuln, user, pw, probe, confirm_pattern=confirm_pattern)
         last_sig = sig
         print(f"[{cve}] PoC exit={poc_exit} confirmed={vuln_pass} :: {sig}")
         if poc_exit == 3:          # environment error -> loop back to M0
@@ -219,7 +238,7 @@ def main():
     if vuln_pass:
         # differential: the PoC should NOT confirm on the patched reference
         if patched:
-            pv, pe, psig = run_poc(poc_path, patched, user, pw, probe)
+            pv, pe, psig = run_poc(poc_path, patched, user, pw, probe, confirm_pattern=confirm_pattern)
             patched_fail = not pv
             print(f"[{cve}] patched-ref :{patched['port']} confirmed={pv} -> patched_fail={patched_fail}")
         # ---- M4: build the module ONLY NOW ----
@@ -245,7 +264,7 @@ def main():
                   f"tokens_out={usage.output_tokens} ruby_syntax_ok={msftidy_pass}")
         mod_ok = None
         if module_path and msftidy_pass and not a.skip_msf:
-            mod_ok, raw = msf_live_test(module_path, vuln, user, pw)
+            mod_ok, raw = msf_live_test(module_path, vuln, user, pw, confirm_pattern=confirm_pattern)
             print(f"[{cve}] msfconsole live test: {mod_ok}")
         outcome = "live_pass" if mod_ok else ("confirmed" if vuln_pass else "module_ready")
     else:

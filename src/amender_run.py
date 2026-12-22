@@ -275,6 +275,7 @@ def main():
                msftidy_pass=msftidy_pass, module_path=module_path, refused=refused,
                input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
                wall_seconds=round(time.time() - t0, 1),
+               patched_version=(patched or {}).get("version"),
                fail_reason=rec.get("fail_reason", "") if not vuln_pass else "")
     return _finish(rec)
 
@@ -282,6 +283,14 @@ def main():
 def _finish(rec):
     path = run_logger.write(rec)
     print(f"[{rec['cve']}] outcome={rec['outcome']} -> {path}")
+    # Package a per-CVE evidence bundle (never let packaging break a run).
+    try:
+        import package_cve
+        out = package_cve.package(rec, patched_version=rec.get("patched_version"))
+        if out:
+            print(f"[{rec['cve']}] packaged -> {out}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[{rec['cve']}] packaging skipped: {e}")
     print(json.dumps(rec, indent=2))
     return rec
 

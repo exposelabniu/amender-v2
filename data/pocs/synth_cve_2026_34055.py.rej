@@ -1,0 +1,15 @@
+--- a/data/pocs/synth_cve_2026_34055.py
++++ b/data/pocs/synth_cve_2026_34055.py
+@@ -84,10 +84,10 @@ def check_confirm(response_text, confirm_pattern, fail_markers):
+     if confirm_pattern in response_text:
+         return True, "Note content found in response"
+ 
+-    if re.search(r'<textarea[^>]*name=["\'\']?note', response_text, re.IGNORECASE):
++    if re.search(r'<textarea[^>]*name=["\']?note', response_text, re.IGNORECASE):
+         return True, "Note textarea found in response"
+ 
+-    if re.search(r'name=["\'\']?noteid["\'\']?\s+value=["\'\']?\d+', response_text, re.IGNORECASE):
++    if re.search(r'name=["\']?noteid["\']?\s*value=["\']?\d+', response_text, re.IGNORECASE):
+         return True, "Note ID field found in edit form"
+ 
+ 

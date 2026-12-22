@@ -1,0 +1,63 @@
+CVE-2026-33913 - OpenEMR XInclude Injection in CCDA Import (XXE/Arbitrary File Read)
+======================================================================================
+
+Source: NVD + GitHub Security Advisory GHSA-9757-3cfj-wc8q
+Fetched: 2026-11-18
+
+SUMMARY
+-------
+OpenEMR is a free and open source electronic health records and medical practice
+management application. Prior to version 8.0.0.3, an authenticated user with
+access to the Carecoordination module can upload a crafted CCDA document
+containing xi:include href="file:///etc/passwd" parse="text" to read
+arbitrary files from the server. Version 8.0.0.3 patches the issue.
+
+METADATA
+--------
+CVE ID:          CVE-2026-33913
+CWE:             CWE-611 (Improper Restriction of XML External Entity Reference)
+CVSS 3.1:        7.7 HIGH (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N)
+Affected:        OpenEMR versions prior to 8.0.0.3
+Patched:         OpenEMR 8.0.0.3
+Published:       2026-03-25
+Reporter:        neosecjp
+Fix Developer:   kojiromike
+
+VULNERABLE CODE
+---------------
+File: src/Services/Cda/XmlExtended.php
+
+The XmlExtended class extends Laminas Config Reader Xml and overrides
+fromFile() and fromString() methods. Both methods use the LIBXML_XINCLUDE
+flag when parsing XML, enabling XInclude processing that allows xi:include
+elements to pull in local files or remote resources.
+
+EXPLOITATION
+------------
+Prerequisites:
+- Authenticated user with admin/super ACL or the send_to_hie permission
+- Carecoordination module enabled (default on)
+
+Steps:
+1. Log in to OpenEMR as an authorized user
+2. Navigate to Modules -> Carecoordination -> CCDA tab (Import)
+3. Upload a crafted CCDA XML document containing XInclude payload
+4. After import, check Modules -> Carecoordination -> Review and Approve
+5. The file contents appear in a patient field (e.g., first name)
+
+CONFIRM PATTERN
+---------------
+The file contents (e.g., "root:x:0:0") will appear in:
+- The patient first name field in the imported record
+
+FIX
+---
+Commit: 67e1702c41cf486af0069bdafce19860e2cd9a11
+Remove LIBXML_XINCLUDE from both XMLReader calls in XmlExtended.php
+
+REFERENCES
+----------
+- https://github.com/openemr/openemr/security/advisories/GHSA-9757-3cfj-wc8q
+- https://github.com/openemr/openemr/commit/67e1702c41cf486af0069bdafce19860e2cd9a11
+- https://github.com/openemr/openemr/releases/tag/v8_0_0_3
+- https://nvd.nist.gov/vuln/detail/CVE-2026-33913

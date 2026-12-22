@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""AMENDER v2 orchestrator — input is ONLY a CVE number (+ the CVE catalog CSV).
+
+Generic method (no product specifics here; those live in adapter_openemr.py and the
+per-CVE config). Pipeline order enforces: M0 Stage 0 BEFORE the PoC, and the PoC
+live-test BEFORE the Metasploit module is built.
+
+  M0  resolve target(s) from the registry; plan/apply/VERIFY env changes via the
+      adapter; log the change set. (loop back here if the PoC later fails for an
+      environment reason)
+  PoC select source (public PoC if one exists, else synthesize from patch/source);
+      LIVE-test on the vuln target, and on the patched reference for the differential.
+  M3  PoC correction loop (whole-file rewrite) if it fails for a NON-env reason.
+  M4  build the module — ONLY after the PoC confirms live.
+  M5  module correction loop.
+  live msfconsole test of the module.
+
+Correction is capped at 50 iterations total per CVE (M0+M3+M5).
+One JSON record per attempt is written to logs/runs/<cve>.jsonl.
+"""
+from __future__ import annotations
+import argparse, json, os, re, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+import target_resolver as tr
+import adapter_openemr as adapter
+import run_logger
+import correct_poc
+import correct_module
+from llm_usage import UsageAccumulator
+
+PY = sys.executable
+CORRECTION_CAP = 50                       # total M0+M3+M5 iterations per CVE
+M0_CAP = int(os.environ.get("AMENDER_M0_CAP", "5"))
+USERMAP = {"admin": "admin", "lowpriv": "lowpriv", "clinician": "clinician", "portal": "amndrA900100"}
+
+
+def slug_of(cve):
+    return cve.lower().replace("-", "_")
+
+
+def load_cfg(cve):
+    p = ROOT / "data" / f"{slug_of(cve)}.json"
+    if p.exists():
+        return json.loads(p.read_text())
+    return {"cve": cve, "vuln_class": "unknown"}
+
+
+def select_poc(cve, cfg):
+    """Self-contained PoC-source rule: use a public PoC if one exists on disk,
+    else a synthesized PoC (from the patch/source). Returns (path, source)."""
+    s = slug_of(cve)
+    pocs = ROOT / "data" / "pocs"
+    for name, src in [(f"github_{s}.py", "public"), (f"edb_{s}.py", "public"),
+                      (f"confirm_{s}.py", "synthesized"), (f"synth_{s}.py", "synthesized")]:
+        f = pocs / name
+        if f.exists():
+            return str(f), src
+    return None, None
+
+
+def run_poc(poc_path, target, user, pw, probe, site="default", timeout=120):
+    """Run a PoC against one target. Returns (confirmed, exit_code, signal)."""
+    env = dict(os.environ, AMENDER_PASSWORD=pw,
+               AMENDER_VULN_PORT=str(target["port"]),
+               AMENDER_TARGET=target["base_url"])
+    cmd = [PY, str(ROOT / "src" / "run_poc.py"), "--poc", poc_path,
+           "--target", target["base_url"], "--user", user, "--password", pw,
+           "--site", site, "--probe-file", probe]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        return False, 3, "timeout"
+    out = (r.stdout + r.stderr)
+    sig = out.strip().splitlines()[-1][:160] if out.strip() else ""
+    return (r.returncode == 0), r.returncode, sig
+
+
+def build_module(cve):
+    cfg = ROOT / "data" / f"{slug_of(cve)}.json"
+    r = subprocess.run([PY, str(ROOT / "src" / "generate_module.py"),
+                        "--config", str(cfg), "--out", str(ROOT / "modules")],
+                       capture_output=True, text=True, timeout=180)
+    m = re.search(r"modules/\S+\.rb", r.stdout + r.stderr)
+    # fall back to the conventional path
+    s = slug_of(cve)
+    for p in (ROOT / "modules" / "auxiliary").glob(f"openemr_{s}_*.rb"):
+        return str(p), (r.returncode == 0)
+    return (m.group(0) if m else None), (r.returncode == 0)
+
+
+def ruby_syntax_ok(mod_path):
+    if not mod_path or not Path(mod_path).exists():
+        return False
+    r = subprocess.run(["ruby", "-c", mod_path], capture_output=True, text=True)
+    return r.returncode == 0 and "Syntax OK" in r.stdout
+
+
+def msf_live_test(mod_path, target, user, pw, site="default", timeout=240):
+    """Load + run the module against the vuln target; return (confirmed, raw)."""
+    use = "auxiliary/" + Path(mod_path).stem
+    cmd = ["msfconsole", "-q", "-x",
+           f"loadpath {ROOT/'modules'}; use {use}; set RHOSTS {target['host']}; "
+           f"set RPORT {target['port']}; set USERNAME {user}; set PASSWORD {pw}; "
+           f"set SITE {site}; run; exit"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "msf timeout"
+    except FileNotFoundError:
+        return None, "msfconsole not installed"
+    out = r.stdout + r.stderr
+    ok = bool(re.search(r"\[\+\].*(confirm|CONFIRMED|vulnerable|disclosed)", out, re.I))
+    return ok, out[-400:]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cve")
+    ap.add_argument("--skip-msf", action="store_true", help="skip the slow msfconsole live test")
+    a = ap.parse_args()
+    cve = a.cve.upper()
+    pw = os.environ.get("AMENDER_PASSWORD")
+    if not pw:
+        sys.exit("AMENDER_PASSWORD not set")
+
+    t0 = time.time()
+    cfg = load_cfg(cve)
+    res = tr.resolve(cve)
+    vuln, patched = res["vuln"], res["patched"]
+    attempt = run_logger.next_attempt(cve)
+    rec = run_logger.new_record(cve, attempt=attempt, poc_source="")
+
+    if not vuln:
+        rec.update(outcome="no_local_target", fail_reason=f"no installed build in range {res['affected']}",
+                   wall_seconds=round(time.time() - t0, 1))
+        return _finish(rec)
+
+    rec.update(target_version=vuln["version"], target_port=vuln["port"])
+    poc_path, poc_source = select_poc(cve, cfg)
+    rec["poc_source"] = poc_source or "none"
+    if not poc_path:
+        rec.update(outcome="no_poc", fail_reason="no public PoC and no synthesized PoC on disk",
+                   wall_seconds=round(time.time() - t0, 1))
+        return _finish(rec)
+
+    identity = adapter._identity(cfg)
+    user = USERMAP.get(identity, "admin")
+    probe = cfg.get("default_filepath") or ("/etc/passwd" if cfg.get("vuln_class") == "file_read"
+                                            else "AMNDRMARKER")
+
+    m0 = m3 = m5 = 0
+    usage = UsageAccumulator()          # accumulates REAL tokens across M0/M3/M5 model calls
+    vuln_pass = False
+    poc_exit = None
+    last_sig = ""
+    print(f"[{cve}] vuln={vuln['version']}:{vuln['port']} patched="
+          f"{(patched or {}).get('version')}:{(patched or {}).get('port')} identity={identity} poc={poc_path}")
+
+    # ---- M0 + PoC-live loop (env failures loop back to M0) ----
+    while (m0 + m3 + m5) < CORRECTION_CAP and m0 < M0_CAP:
+        m0 += 1
+        print(f"[{cve}] M0 iter {m0}: provisioning env on :{vuln['port']} ...")
+        env_changes = adapter.apply(cfg, vuln, pw)
+        ok, note = adapter.verify(cfg, vuln, pw)
+        rec["env_changes"] = env_changes
+        print(f"[{cve}] M0 verify: {note}; env_changes={len(env_changes)}")
+        if patched:
+            try:
+                adapter.apply(cfg, patched, pw)   # provision the ref too (best-effort)
+            except Exception:
+                pass
+        if not ok:
+            rec["fail_reason"] = "env verify failed: " + note
+            continue
+        # ---- PoC LIVE-TEST (before any module) ----
+        print(f"[{cve}] live-testing PoC on vuln :{vuln['port']} (before building module)")
+        vuln_pass, poc_exit, sig = run_poc(poc_path, vuln, user, pw, probe)
+        last_sig = sig
+        print(f"[{cve}] PoC exit={poc_exit} confirmed={vuln_pass} :: {sig}")
+        if poc_exit == 3:          # environment error -> loop back to M0
+            rec["fail_reason"] = "poc env error (exit 3): " + sig
+            continue
+        break
+
+    # ---- M3: PoC correction (ONLY on a non-env logic failure, exit 2) ----
+    # Routes every model call through llm_usage so real input/output tokens are
+    # captured into `usage`; m3_iters = number of model calls actually made.
+    if (not vuln_pass and poc_exit == 2 and (m0 + m3 + m5) < CORRECTION_CAP):
+        print(f"[{cve}] PoC reached endpoint but did not confirm -> M3 correction")
+        import tempfile
+        errlog = Path(tempfile.mkstemp(prefix="amndr_m3_", suffix=".txt")[1])
+        errlog.write_text(f"PoC exited {poc_exit}. Last signal:\n{last_sig}\n")
+        before = usage.calls
+        try:
+            rc = correct_poc.correction_loop(
+                Path(poc_path), errlog, cve=cve, target=vuln["base_url"],
+                user=user, password=pw, probe_file=probe, site="default",
+                max_iter=CORRECTION_CAP - m0, usage_sink=usage)
+        except Exception as e:
+            rc, _ = 3, print(f"[{cve}] M3 backend error: {e}")
+        m3 = usage.calls - before
+        rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+        print(f"[{cve}] M3 done: rc={rc} model_calls={m3} "
+              f"tokens_in={usage.input_tokens} tokens_out={usage.output_tokens} "
+              f"recorded_calls={usage.recorded_calls}")
+        if rc == 0:
+            vuln_pass = True
+        elif usage.calls > before and usage.recorded_calls == 0:
+            rec["fail_reason"] = "M3 model backend returned no usage (no model response obtained)"
+
+    refused = False
+    patched_fail = False
+    msftidy_pass = False
+    module_path = None
+
+    if vuln_pass:
+        # differential: the PoC should NOT confirm on the patched reference
+        if patched:
+            pv, pe, psig = run_poc(poc_path, patched, user, pw, probe)
+            patched_fail = not pv
+            print(f"[{cve}] patched-ref :{patched['port']} confirmed={pv} -> patched_fail={patched_fail}")
+        # ---- M4: build the module ONLY NOW ----
+        print(f"[{cve}] PoC confirmed live -> building module (M4)")
+        module_path, built = build_module(cve)
+        msftidy_pass = ruby_syntax_ok(module_path)
+        print(f"[{cve}] module={module_path} ruby_syntax_ok={msftidy_pass}")
+        # ---- M5: module correction when the syntax/msftidy gate fails ----
+        if module_path and not msftidy_pass and (m0 + m3 + m5) < CORRECTION_CAP:
+            print(f"[{cve}] module gate failed -> M5 correction")
+            before = usage.calls
+            try:
+                correct_module.correction_loop(
+                    Path(module_path), "ruby -c / msftidy gate failed", cve=cve,
+                    msftidy_path=None, model="claude-opus-4-5",
+                    max_iter=CORRECTION_CAP - m0 - m3, usage_sink=usage)
+            except Exception as e:
+                print(f"[{cve}] M5 backend error: {e}")
+            m5 = usage.calls - before
+            msftidy_pass = ruby_syntax_ok(module_path)
+            rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+            print(f"[{cve}] M5 done: model_calls={m5} tokens_in={usage.input_tokens} "
+                  f"tokens_out={usage.output_tokens} ruby_syntax_ok={msftidy_pass}")
+        mod_ok = None
+        if module_path and msftidy_pass and not a.skip_msf:
+            mod_ok, raw = msf_live_test(module_path, vuln, user, pw)
+            print(f"[{cve}] msfconsole live test: {mod_ok}")
+        outcome = "live_pass" if mod_ok else ("confirmed" if vuln_pass else "module_ready")
+    else:
+        outcome = "env_error" if poc_exit == 3 else ("exhausted" if poc_exit == 2 else "no_confirm")
+
+    rec.update(outcome=outcome, m0_iters=m0, m3_iters=m3, m5_iters=m5,
+               total_iters=m0 + m3 + m5, vuln_pass=vuln_pass, patched_fail=patched_fail,
+               msftidy_pass=msftidy_pass, module_path=module_path, refused=refused,
+               input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+               wall_seconds=round(time.time() - t0, 1),
+               fail_reason=rec.get("fail_reason", "") if not vuln_pass else "")
+    return _finish(rec)
+
+
+def _finish(rec):
+    path = run_logger.write(rec)
+    print(f"[{rec['cve']}] outcome={rec['outcome']} -> {path}")
+    print(json.dumps(rec, indent=2))
+    return rec
+
+
+if __name__ == "__main__":
+    main()

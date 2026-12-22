@@ -1,0 +1,22 @@
+--- a/poc.py
++++ b/poc.py
+@@ -113,15 +113,15 @@ def main():
+     parser = argparse.ArgumentParser(
+         description="CVE-2026-46518 Stored XSS confirm-only PoC"
+     )
+-    parser.add_argument("--target", default=os.environ.get("OPENEMR_TARGET", "https://localhost/openemr"),
++    parser.add_argument("-t", "--target", default=os.environ.get("OPENEMR_TARGET", "https://localhost/openemr"),
+                         help="OpenEMR base URL")
+-    parser.add_argument("--user", default=os.environ.get("OPENEMR_USER", "portal-user"),
++    parser.add_argument("-u", "--user", default=os.environ.get("OPENEMR_USER", "portal-user"),
+                         help="Portal username")
+-    parser.add_argument("--password", default=os.environ.get("OPENEMR_PASSWORD", "password"),
++    parser.add_argument("-P", "--password", default=os.environ.get("OPENEMR_PASSWORD", "password"),
+                         help="Portal password")
+     parser.add_argument("--site", default="default", help="OpenEMR site ID")
+-    parser.add_argument("--probe-file", default="XSSMARKER46518",
++    parser.add_argument("-f", "--probe-file", default="XSSMARKER46518",
+                         help="Marker string to inject (default: XSSMARKER46518)")
+ 
+ 
+ 

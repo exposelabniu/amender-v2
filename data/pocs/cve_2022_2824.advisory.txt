@@ -1,0 +1,28 @@
+CVE-2022-2824 — OpenEMR Authorization Bypass Through User-Controlled Key (IDOR, CWE-639)
+Affected: OpenEMR prior to 7.0.0.1
+Disclosed: 2022-08-15
+References:
+  - NVD: https://nvd.nist.gov/vuln/detail/CVE-2022-2824
+  - Patch: https://github.com/openemr/openemr/commit/c5d99452c173ef21a8e2241e2bbf4b66e2d7fe11
+  - huntr: https://huntr.com/bounties/1ccb2d1c-6881-4813-a5bc-1603d29b7141
+
+Mechanism (reconstructed from NVD + patch commit; no public runnable PoC exists):
+  Endpoint: portal/sign/lib/show-signature.php
+  Input: raw JSON body via php://input with fields: pid, user, type, is_portal, mode
+  Staff code path selects a row from onsite_signatures by (pid, user). It validates
+  that the supplied `user` equals $_SESSION['authUserID'] but performs NO authorization
+  check on `pid`. An authenticated staff user can therefore supply an arbitrary patient
+  `pid` and read the sig_image stored for that patient/user pair.
+  (Portal path is safe: it overwrites pid with the session pid. Admin path forces pid=0.)
+
+Patch: adds `if ($user != $_SESSION['authUserID']) { echo 'error'; exit; }` plus
+  AclMain::aclCheckCore('patientportal','portal') checks on related portal pages.
+
+Read-only confirmation note (Rule 9):
+  Only the read endpoint (show-signature.php) is used; the writing endpoint
+  (save-signature.php) is never invoked. Deterministic disclosure of another
+  patient's signature requires an existing onsite_signatures row in the target DB.
+  On an unseeded lab, a missing row makes the endpoint return {message:'waiting'}.
+  The non-invasive confirm therefore demonstrates that the endpoint processes an
+  attacker-chosen pid under a staff session WITHOUT an authorization rejection
+  (the essence of the IDOR), and reports actual sig_image bytes only if present.

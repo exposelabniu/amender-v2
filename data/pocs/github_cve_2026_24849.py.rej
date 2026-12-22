@@ -1,0 +1,15 @@
+--- a/poc.py
++++ b/poc.py
+@@ -44,9 +44,9 @@ def login(sess, base, site, user, password):
+         data["csrf_token_form"] = m.group(2)
+ 
+     # 2) authenticate
+-    sess.headers["Referer"] = base + "/interface/login/login.php?site=" + site
+-    sess.post(base + "/interface/login/login.php",
+-              params={"site": site},
++    sess.headers["Referer"] = r.url
++    sess.post(base + "/interface/main/main_screen.php",
++              params={"site": site, "auth": "login"},
+ 
+ 
+ 

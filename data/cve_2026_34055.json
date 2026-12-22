@@ -1,0 +1,15 @@
+{
+    "cve": "CVE-2026-34055", "module_type": "auxiliary",
+    "name": "OpenEMR prior to 8.0.0.3 Patient Notes Web UI IDOR (pnotes)",
+    "description": "The legacy patient notes functions in library/pnotes.inc.php (updatePnote, deletePnote, disappearPnote, etc.) performed WHERE id = ? updates/deletes without verifying the note's patient ownership. Web UI callers (pnotes_full.php, messages.php) passed user-controlled note IDs directly, so an authorized user could view/modify/delete notes of patients they are not authorized to access. Patched in 8.0.0.3 (commit 214c9b4) which adds an optional pid scope check.",
+    "author": "AMENDER / Rezwanul Haque", "disclosure_date": "2026-04-15",
+    "poc_source": "patch-commit",
+    "poc_url": "https://github.com/openemr/openemr/commit/214c9b4585a6f1c8c22750172d47f0e258fec0bf",
+    "references": [["CVE","2026-34055"],["CWE","639"],["URL","https://github.com/openemr/openemr/security/advisories/GHSA-8gj5-r8vm-mghq"],["URL","https://github.com/openemr/openemr/commit/214c9b4585a6f1c8c22750172d47f0e258fec0bf"]],
+    "vuln_class": "idor", "vuln_endpoint": "/interface/patient_file/summary/pnotes_full.php", "vuln_method": "POST",
+    "vuln_params": {"noteid": "{{probe_file}}"},
+    "confirm_pattern": "name=\"note\"", "fail_markers": ["Not authorized", "login_screen.php"],
+    "identity": "clinician", "default_site": "default", "default_filepath": "1",
+    "synthesized": true, "poc_path": "data/pocs/synth_cve_2026_34055.py",
+    "_notes": "RE-SYNTHESIZED from commit 214c9b4 (GHSA-8gj5-r8vm-mghq). Real bug is unscoped update/delete in library/pnotes.inc.php via callers pnotes_full.php (act{id}/chk{id}) and messages.php (noteid, delete_id[]). DESTRUCTIVE/CSRF: a read/confirm-only PoC must prove the delete/update handler reaches the unscoped op for a cross-patient noteid WITHOUT performing it (reachability, per rule 6). Routed < 8.0.0.3 => 8.0.0.0 (8085)."
+}

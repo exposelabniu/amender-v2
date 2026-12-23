@@ -1,0 +1,19 @@
+{
+  "cve": "CVE-2026-25147",
+  "module_type": "auxiliary",
+  "author": "AMENDER / Rezwanul Haque",
+  "references": [["CVE", "2026-25147"]],
+  "poc_source": "patch-grounded synthesis",
+  "poc_url": "OpenEMR 8.0.0.x fix wraps portal_payment.php pid override in if(!isPortal){...}",
+  "vuln_class": "idor",
+  "chosen_target": "http://127.0.0.1:8081",
+  "chosen_version": "7.0.4.0",
+  "patched_ref_version": "8.0.0.0",
+  "vuln_endpoint": "GET /portal/portal_payment.php?pid=<victim> (authenticated portal patient session)",
+  "vuln_params": "pid / hidden_patient_code",
+  "sink": "portal/portal_payment.php (7.0.4.0) lines 60-61: $pid = $_REQUEST['pid'] ?? $pid; $pid = ($_REQUEST['hidden_patient_code'] ?? null) > 0 ? $_REQUEST['hidden_patient_code'] : $pid;  -- unconditional, even in portal context",
+  "confirm_pattern": "in a portal session, ?pid=<victim> makes the page adopt the victim pid (hidden_patient_code=<victim>) and leak the victim's name; patched (if(!isPortal)) keeps pid pinned to the session patient",
+  "confirm_evidence": "8081: portal-login as attacker A, GET ?pid=900102 -> effective pid 900102, victim lname 'VICTIM25147B' present. 8085 patched: pid not adopted, marker absent.",
+  "module_path": "modules/auxiliary/openemr_cve_2026_25147_idor.rb",
+  "_notes": "RECLASSIFICATION: previously recorded terminal/not-a-bug ('pid override is staff-context-only'). That was read off a PATCHED build which already has the if(!isPortal) guard. On the in-range vuln build 7.0.4.0 the override is unconditional -> genuine low-privilege portal cross-patient IDOR. Read-only confirm (GET only, no payment submitted). Two portal patients seeded via stage0_portal under snapshot/restore; 0 residue."
+}

@@ -31,15 +31,27 @@ GROUPS = {"lowpriv": ("lowpriv", stage0.GROUP_FRONT, "Low", "Priv"),
 
 
 def _derive(cfg):
-    """Fallback requirement derivation from generic config fields."""
+    """Fallback requirement derivation from generic config fields.
+
+    The identity the live test authenticates as (see _identity) MUST be
+    provisioned here, or M0 verify checks a login for a user that was never
+    created and loops to no_confirm. So the derived requirements always include
+    the provisioning step for the resolved identity, not merely one keyed off
+    vuln_class."""
     reqs = ["ensure_admin"]
-    vclass = (cfg.get("vuln_class") or "").lower()
     ep = (cfg.get("vuln_endpoint") or "") + (cfg.get("read_endpoint") or "")
     surface = cfg.get("auth_surface") or ""
     if surface == "oauth" or "/apis/" in ep:
         reqs.append("oauth_client")
-    if vclass in ("authz_bypass", "idor", "auth_bypass"):
+    ident = _identity(cfg)
+    if ident == "lowpriv":
         reqs.append("ensure_lowpriv")
+    elif ident == "clinician":
+        reqs.append("ensure_clinician")
+    elif ident == "portal":
+        # seed_target_records provisions the portal patient (amndrA900100) the
+        # portal live test logs in as, plus a second cross-record patient.
+        reqs.append("seed_target_records")
     return reqs
 
 

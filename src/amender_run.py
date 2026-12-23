@@ -19,7 +19,7 @@ Correction is capped at 50 iterations total per CVE (M0+M3+M5).
 One JSON record per attempt is written to logs/runs/<cve>.jsonl.
 """
 from __future__ import annotations
-import argparse, json, os, re, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -218,6 +218,28 @@ def main():
     print(f"[{cve}] vuln={vuln['version']}:{vuln['port']} patched="
           f"{(patched or {}).get('version')}:{(patched or {}).get('port')} identity={identity} poc={poc_path}")
 
+    # ---- Clean-env isolation: start M0 from a pristine, per-version baseline so this
+    # run's env_changes reflect ONLY this CVE's own provisioning, with no prior CVE's
+    # changes leaking in. The clean snapshot is captured ONCE per version (stripping any
+    # provisioning first) and restored here before every CVE's M0. The patched reference
+    # is reset the same way so the differential also starts clean.
+    import clean_env
+    iso = {}
+    for role, t in (("vuln", vuln), ("patched", patched)):
+        if not t:
+            continue
+        if not clean_env.has_snapshot(t["port"]):
+            cap_ok, cap_note = clean_env.capture(t["port"])
+            print(f"[{cve}] clean-env capture ({role} {t['version']}): {cap_note}")
+        restored, rnote = clean_env.restore(t["port"])
+        clean_ok, markers = clean_env.assert_clean(t["port"]) if restored else (False, {})
+        print(f"[{cve}] clean-env restore ({role} :{t['port']}): {rnote}; baseline_clean={clean_ok}")
+        if role == "vuln":
+            iso = {"restored": bool(restored), "baseline_clean": bool(clean_ok),
+                   "baseline_markers": markers}
+    rec["clean_env_restored"] = iso.get("restored", False)
+    rec["env_isolation_ok"] = iso.get("baseline_clean", False)
+
     # ---- M0 + PoC-live loop (env failures loop back to M0) ----
     while (m0 + m3 + m5) < CORRECTION_CAP and m0 < M0_CAP:
         m0 += 1
@@ -243,6 +265,33 @@ def main():
             rec["fail_reason"] = "poc env error (exit 3): " + sig
             continue
         break
+
+    # Verify isolation held: the only provisioning artifacts now present are the ones
+    # THIS run's env_changes applied (nothing from a prior CVE remains in the baseline).
+    try:
+        after = adapter.isolation_markers(vuln)
+        acts = {c.get("action") for c in rec.get("env_changes", [])}
+        allowed_users = set()
+        if "ensure_lowpriv_user" in acts:
+            allowed_users.add("lowpriv")
+        if "ensure_clinician_user" in acts:
+            allowed_users.add("clinician")
+        unexpected = [u for u in after.get("extra_users", []) if u not in allowed_users]
+        if after.get("faxsms_module") and "enable_required_module" not in acts:
+            unexpected.append("faxsms_module")
+        if after.get("oauth_clients") and "register_oauth_client" not in acts:
+            unexpected.append("oauth_client")
+        if after.get("seeded_records") and "seed_target_records" not in acts:
+            unexpected.append("seeded_records")
+        if after.get("bak_tables"):
+            unexpected.append("bak_tables")
+        rec["env_isolation"] = {"baseline_clean": iso.get("baseline_clean", False),
+                                "after_m0": after, "only_own_setup": not unexpected,
+                                "unexpected": unexpected}
+        print(f"[{cve}] env isolation: baseline_clean={iso.get('baseline_clean')} "
+              f"only_own_setup={not unexpected} unexpected={unexpected}")
+    except Exception as e:  # noqa: BLE001
+        rec["env_isolation"] = {"error": str(e)}
 
     # ---- M3: PoC correction (ONLY on a non-env logic failure, exit 2) ----
     # Routes every model call through llm_usage so real input/output tokens are
@@ -303,17 +352,26 @@ def main():
             return msf_live_test(module_path, vuln, user, pw, scheme=vuln_scheme,
                                  confirm_pattern=confirm_pattern)
 
+        # Whether a live msfconsole run can verify this module at all. This is a
+        # property of the environment (is msfconsole installed?), NOT of the
+        # initial M4 module's syntax — so M5 stays live-driven even when M4 emits
+        # a syntactically broken module that must be corrected before it can run.
+        msf_available = (not a.skip_msf) and (shutil.which("msfconsole") is not None)
+
         mod_ok = None
         raw = ""
-        if module_path and msftidy_pass and not a.skip_msf:
+        # Only run the initial live test on a module that at least parses; a
+        # syntax-broken M4 module can't load, so its live result is uninformative.
+        if module_path and msftidy_pass and msf_available:
             mod_ok, raw = _live()
             print(f"[{cve}] msfconsole live test: {mod_ok}")
 
         # ---- M5: module correction when the syntax/msftidy gate fails OR the
         # module loads+lints but a real msfconsole run does not confirm. A
         # live-failing (but syntactically valid) module is corrected, not left
-        # at outcome=confirmed. msfconsole-absent (mod_ok is None) can't drive a
-        # live correction, so only the syntax gate triggers M5 then.
+        # at outcome=confirmed. When msfconsole is available, M5 is ALWAYS live-
+        # driven (even if the M4 module failed syntax), so a module is never
+        # declared fixed on the syntax gate alone while a live run can disprove it.
         live_failed = (mod_ok is False)
         if module_path and (not msftidy_pass or live_failed) and (m0 + m3 + m5) < CORRECTION_CAP:
             if not msftidy_pass:
@@ -324,7 +382,7 @@ def main():
                            "msfconsole run did NOT confirm the vulnerability.\n"
                            f"[live msfconsole output tail]\n{raw}")
                 print(f"[{cve}] live test failed -> M5 correction (confirm logic)")
-            live_cb = _live if mod_ok is not None else None   # only if msfconsole exists
+            live_cb = _live if msf_available else None   # live-drive M5 whenever msfconsole exists
             before = usage.calls
             try:
                 correct_module.correction_loop(
@@ -338,7 +396,7 @@ def main():
             msftidy_pass = ruby_syntax_ok(module_path)
             rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
             # Final live verdict after correction (the loop may have fixed it).
-            if module_path and msftidy_pass and not a.skip_msf:
+            if module_path and msftidy_pass and msf_available:
                 mod_ok, raw = _live()
             print(f"[{cve}] M5 done: model_calls={m5} tokens_in={usage.input_tokens} "
                   f"tokens_out={usage.output_tokens} ruby_syntax_ok={msftidy_pass} live={mod_ok}")

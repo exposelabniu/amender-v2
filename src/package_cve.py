@@ -12,7 +12,8 @@ finding without re-running the whole pipeline:
   run.jsonl          the run record(s) from logs/runs/<cve>.jsonl
   metrics.json       per-CVE metric fields (outcome, differential, iters, tokens, timing)
   reproduce/         docker-compose.yml (pinned vuln image) + seed.sql (targeted dump of
-                     the provisioning-affected tables) + load_seed.sh + README
+                     the provisioning-affected tables) + load_seed.sh + reproduce.sh
+                     (one command: up -> seed -> module -> PASS/FAIL)
   README.md          outcome, target, differential, the exact msfconsole command, PASS/FAIL
 
 Packaging never raises into the pipeline: callers wrap package() in try/except, and the
@@ -140,6 +141,60 @@ echo "    original lab; log in with the AMENDER_PASSWORD that built this bundle.
 """ % app_port
 
 
+def _reproduce_sh(version, module_stem, user, site, confirm_pattern, app_port=8099):
+    """One-command end-to-end reproduce: bring up the pinned version, wait for health,
+    load the seed, run the module, print PASS/FAIL. Run from the reproduce/ folder."""
+    cp = (confirm_pattern or "").replace("'", "'\\''")
+    return """#!/usr/bin/env bash
+# One-command reproduce for %(version)s. Run from this folder:
+#     AMENDER_PASSWORD=<lab password> ./reproduce.sh
+# Brings up the pinned vulnerable image, loads the captured seed, runs the synthesized
+# module against it, and prints REPRODUCE: PASS / FAIL.
+set -euo pipefail
+cd "$(dirname "$0")"
+PORT=%(port)d
+STEM='%(stem)s'
+USER='%(user)s'
+SITE='%(site)s'
+CONFIRM='%(confirm)s'
+: "${AMENDER_PASSWORD:?set AMENDER_PASSWORD to the lab password used when this bundle was built}"
+
+command -v docker >/dev/null || { echo "docker not found"; exit 2; }
+command -v msfconsole >/dev/null || { echo "msfconsole not found"; exit 2; }
+
+echo "[*] bringing up OpenEMR %(version)s ..."
+docker compose up -d
+
+# load_seed.sh waits for first-boot install to finish, then applies seed.sql.
+./load_seed.sh
+
+# Stage the bundled module into a throwaway msf module path.
+MSFROOT="$(mktemp -d)"
+mkdir -p "$MSFROOT/modules/auxiliary"
+cp ../module.rb "$MSFROOT/modules/auxiliary/$STEM.rb"
+
+echo "[*] running module auxiliary/$STEM against 127.0.0.1:$PORT ..."
+OUT="$(msfconsole -q -x "loadpath $MSFROOT; use auxiliary/$STEM; \\
+  set RHOSTS 127.0.0.1; set RPORT $PORT; set SSL false; \\
+  set USERNAME $USER; set PASSWORD $AMENDER_PASSWORD; set SITE $SITE; run; exit" 2>&1)"
+echo "$OUT"
+rm -rf "$MSFROOT"
+
+low="$(printf '%%s' "$OUT" | tr 'A-Z' 'a-z')"
+cl="$(printf '%%s' "$CONFIRM" | tr 'A-Z' 'a-z')"
+if printf '%%s' "$low" | grep -qiE 'site id is missing|"success":false|login_screen.php\\?error=1'; then
+  echo "REPRODUCE: FAIL (authorization/site error vetoed the confirm)"; exit 1
+elif [ -n "$cl" ] && printf '%%s' "$low" | grep -qF "$cl"; then
+  echo "REPRODUCE: PASS (module confirmed the vulnerability on %(version)s)"; exit 0
+elif [ -z "$cl" ] && printf '%%s' "$low" | grep -qiE '\\[\\+\\].*(confirm|vulnerable|disclosed)'; then
+  echo "REPRODUCE: PASS"; exit 0
+else
+  echo "REPRODUCE: FAIL (confirm pattern not found)"; exit 1
+fi
+""" % {"version": version, "port": app_port, "stem": module_stem, "user": user,
+       "site": site or "default", "confirm": cp}
+
+
 def _msf_command(module_stem, port, user):
     return (f'msfconsole -q -x "loadpath $AMENDER_ROOT/modules; '
             f'use auxiliary/{module_stem}; set RHOSTS 127.0.0.1; set RPORT {port}; '
@@ -173,7 +228,7 @@ def _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pas
 - `env_changes.json` — Stage-0 environment changes applied
 - `run.jsonl` — full run record(s)
 - `metrics.json` — per-CVE metric fields
-- `reproduce/` — pinned docker-compose + targeted seed to recreate the vuln state
+- `reproduce/` — pinned docker-compose + targeted seed + `reproduce.sh` (one-command end-to-end)
 
 ## Manually verify the module
 
@@ -190,7 +245,16 @@ A confirming run prints the CVE's confirm pattern (`{cfg.get('confirm_pattern', 
 in the module output. Against the patched reference ({patched_version or 'n/a'}) the same
 command does **not** confirm.
 
-## Reproduce the vuln state from scratch
+## Reproduce from scratch — one command
+
+From a clean checkout, this brings up the pinned vulnerable image, loads the seed,
+runs the module, and prints `REPRODUCE: PASS`/`FAIL`:
+
+```bash
+cd reproduce && AMENDER_PASSWORD=... ./reproduce.sh
+```
+
+Or step by step:
 
 ```bash
 cd reproduce
@@ -200,8 +264,13 @@ docker compose up -d
 """
 
 
-def package(rec: dict, patched_version: str | None = None) -> Path | None:
-    """Write results/cve/<CVE-ID>/ from a run record. Returns the dir, or None."""
+def package(rec: dict, patched_version: str | None = None, reseed: bool = True) -> Path | None:
+    """Write results/cve/<CVE-ID>/ from a run record. Returns the dir, or None.
+
+    reseed: re-dump reproduce/seed.sql from the live vuln DB (True for a fresh run,
+    just after M0 provisioned it). A backfill passes reseed=False so it never
+    overwrites a previously captured provisioned seed with the current DB state
+    (which may since have been reset to the clean baseline)."""
     cve = rec.get("cve")
     if not cve:
         return None
@@ -254,15 +323,27 @@ def package(rec: dict, patched_version: str | None = None) -> Path | None:
     lss = repro / "load_seed.sh"
     lss.write_text(_load_seed_sh())
     lss.chmod(0o755)
-    if tgt and tgt.get("db_container"):
-        ok, note = _dump_seed(tgt["db_container"], repro / "seed.sql")
-        if not ok:
-            (repro / "seed.sql").write_text(f"-- seed dump unavailable: {note}\n")
-    else:
-        (repro / "seed.sql").write_text("-- vuln DB container not found in lab_targets.json\n")
+    seed_file = repro / "seed.sql"
+    seed_exists = seed_file.exists() and seed_file.stat().st_size > 0 \
+        and not seed_file.read_bytes().lstrip().startswith(b"-- ")
+    if not reseed and seed_exists:
+        pass  # keep the already-captured provisioned seed
+    elif tgt and tgt.get("db_container"):
+        ok, note = _dump_seed(tgt["db_container"], seed_file)
+        if not ok and not seed_exists:
+            seed_file.write_text(f"-- seed dump unavailable: {note}\n")
+    elif not seed_exists:
+        seed_file.write_text("-- vuln DB container not found in lab_targets.json\n")
 
     # README.md
     user = USERMAP.get(cfg.get("identity", "admin"), "admin")
+
+    # reproduce.sh — one-command end-to-end (up -> seed -> module -> PASS/FAIL)
+    rsh = repro / "reproduce.sh"
+    rsh.write_text(_reproduce_sh(vuln_version, module_stem, user,
+                                 cfg.get("default_site", "default"),
+                                 cfg.get("confirm_pattern")))
+    rsh.chmod(0o755)
     (outdir / "README.md").write_text(
         _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pass_fail))
     return outdir
@@ -284,7 +365,7 @@ def _backfill(cve):
         patched_version = (res.get("patched") or {}).get("version")
     except Exception:
         pass
-    out = package(rec, patched_version=patched_version)
+    out = package(rec, patched_version=patched_version, reseed=False)
     print(f"[package] {cve} -> {out}")
 
 

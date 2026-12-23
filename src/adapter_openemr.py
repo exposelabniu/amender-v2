@@ -121,6 +121,17 @@ def apply(cfg, target, pw):
     return changes
 
 
+def reset_clean(target):
+    """Strip all per-CVE provisioning from `target`, back to the installed baseline.
+    Product specifics live in stage0; Stage-0/M0 and the orchestrator stay generic."""
+    return stage0.reset_clean(target["port"])
+
+
+def isolation_markers(target):
+    """Counts of provisioning artifacts present (all zero == clean baseline)."""
+    return stage0.isolation_markers(target["port"])
+
+
 def verify(cfg, target, pw):
     """Re-check the key invariant: the test identity can authenticate."""
     port = target["port"]

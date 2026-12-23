@@ -342,6 +342,94 @@ def ensure_oauth(port, pw) -> dict | None:
     return {"client_id": cid, "client_secret": csec, "token_ok": token_ok}
 
 
+# Users the OpenEMR installer itself creates. Everything else in `users` is an
+# AMENDER provisioning artifact and must not survive into a clean baseline.
+INSTALLER_DEFAULT_USERS = ("admin", "phimail-service", "portal-user", "oe-system")
+
+
+def _mysql(db, sql):
+    """Run multi-statement SQL on a port's DB container; return CompletedProcess."""
+    return dexec(db, ["sh", "-lc", "mysql -uroot -proot openemr"], stdin=sql)
+
+
+def _mysql_scalar(db, sql):
+    r = dexec(db, ["sh", "-lc", f"mysql -uroot -proot -N -e {_shq(sql)}"])
+    try:
+        return int((r.stdout or "0").strip() or 0)
+    except ValueError:
+        return -1
+
+
+def _shq(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def reset_clean(port):
+    """Strip every per-CVE AMENDER provisioning artifact from the DB, returning it to
+    the installed-but-unprovisioned baseline (installer default users + base data only).
+
+    This is the inverse of Stage-0 / M0 provisioning and is used ONCE per version to
+    capture a clean snapshot. It removes: non-default users (+ users_secure / gacl /
+    groups), the Fax-SMS optional module (globals + registration + credentials table +
+    its PHI log rows), AMENDER-registered OAuth clients, seeded cross-record portal
+    patients (pid>=900100), and any leftover _amndr_bak_* snapshot tables. It KEEPS the
+    installer's own users and the shared pre-existing target data (e.g. patient 1001)
+    that vulnerabilities read but that no CVE provisions.
+    """
+    app, db, dbhost = TARGETS[port]
+    defaults = ",".join(f"'{u}'" for u in INSTALLER_DEFAULT_USERS)
+    sql = f"""SET FOREIGN_KEY_CHECKS=0;
+DELETE FROM gacl_groups_aro_map WHERE aro_id IN
+  (SELECT id FROM gacl_aro WHERE section_value='users' AND value NOT IN ({defaults}));
+DELETE FROM gacl_aro WHERE section_value='users' AND value NOT IN ({defaults});
+DELETE FROM `groups` WHERE user NOT IN ({defaults});
+DELETE FROM users_secure WHERE username NOT IN ({defaults});
+DELETE FROM users WHERE username NOT IN ({defaults});
+DELETE FROM globals WHERE gl_name IN ('oefax_enable_fax','oefax_enable_sms');
+DELETE FROM modules WHERE mod_directory='oe-module-faxsms';
+DROP TABLE IF EXISTS module_faxsms_credentials;
+DELETE FROM notification_log WHERE patient_info LIKE 'AMNDRPHI%';
+DELETE FROM oauth_clients WHERE client_name='AMENDER';
+DELETE FROM patient_access_onsite WHERE pid>=900100;
+DELETE FROM patient_data WHERE pid>=900100;
+SET FOREIGN_KEY_CHECKS=1;"""
+    r = _mysql(db, sql)
+    # Drop any leftover in-engine snapshot backup tables.
+    bak = dexec(db, ["sh", "-lc",
+                     "mysql -uroot -proot -N -e \"SELECT table_name FROM information_schema.tables "
+                     "WHERE table_schema='openemr' AND table_name LIKE '\\_amndr\\_bak\\_%'\""])
+    dropped = [t for t in (bak.stdout or "").split() if t]
+    if dropped:
+        drop_sql = "SET FOREIGN_KEY_CHECKS=0;" + "".join(f"DROP TABLE IF EXISTS `{t}`;" for t in dropped)
+        _mysql(db, drop_sql)
+    return {"ok": r.returncode == 0, "stderr": (r.stderr or "").strip()[:200],
+            "bak_tables_dropped": len(dropped)}
+
+
+def isolation_markers(port):
+    """Return counts of AMENDER provisioning artifacts present in the DB. All zero ==
+    a clean baseline (no per-CVE provisioning present). Used to prove that a restored
+    snapshot carries no prior CVE's changes, and to describe what a CVE's own M0 added."""
+    app, db, dbhost = TARGETS[port]
+    defaults = ",".join(f"'{u}'" for u in INSTALLER_DEFAULT_USERS)
+    extra = dexec(db, ["sh", "-lc",
+                       f"mysql -uroot -proot -N -e \"SELECT username FROM openemr.users "
+                       f"WHERE username NOT IN ({defaults})\""])
+    extra_users = [u for u in (extra.stdout or "").split() if u]
+    return {
+        "extra_users": extra_users,
+        "faxsms_module": _mysql_scalar(db, "SELECT COUNT(*) FROM openemr.modules "
+                                           "WHERE mod_directory='oe-module-faxsms' AND mod_active=1"),
+        "faxsms_globals": _mysql_scalar(db, "SELECT COUNT(*) FROM openemr.globals "
+                                            "WHERE gl_name IN ('oefax_enable_fax','oefax_enable_sms')"),
+        "oauth_clients": _mysql_scalar(db, "SELECT COUNT(*) FROM openemr.oauth_clients "
+                                           "WHERE client_name='AMENDER'"),
+        "seeded_records": _mysql_scalar(db, "SELECT COUNT(*) FROM openemr.patient_data WHERE pid>=900100"),
+        "bak_tables": _mysql_scalar(db, "SELECT COUNT(*) FROM information_schema.tables "
+                                        "WHERE table_schema='openemr' AND table_name LIKE '\\_amndr\\_bak\\_%'"),
+    }
+
+
 def provision(port, pw):
     app, db, dbhost = TARGETS[port]
     log(port, f"=== Stage 0 provisioning port {port} ({app}) ===")

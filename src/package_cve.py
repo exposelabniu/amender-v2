@@ -66,6 +66,70 @@ def _run_records(cve):
     return f.read_text() if f.exists() else ""
 
 
+# Fields kept in attempts.jsonl — the per-iteration correction trail a reviewer
+# needs, without the bulky change_made/output blobs.
+_ATTEMPT_KEYS = ("stage", "iteration", "timestamp", "command_run", "exit_code",
+                 "result", "llm_diagnosis", "output_snippet")
+
+
+def _attempt_records(cve):
+    """This CVE's per-iteration M3/M5 correction records, filtered from the global
+    training log. Returns (list_of_dicts, jsonl_text)."""
+    f = ROOT / "logs" / "training" / "amender.jsonl"
+    rows = []
+    if f.exists():
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if (d.get("cve") or "").upper() != cve.upper():
+                continue
+            rows.append({k: d.get(k) for k in _ATTEMPT_KEYS})
+    text = "".join(json.dumps(r) + "\n" for r in rows)
+    return rows, text
+
+
+def _fail_line(rec):
+    """Inline fail_reason bullet right under Outcome, only for a non-PASS."""
+    if rec.get("outcome") == "live_pass":
+        return ""
+    return f"\n- **Fail reason:** {rec.get('fail_reason') or '(none recorded)'}"
+
+
+def _why_section(rec, attempts):
+    """A self-contained 'Why this outcome' block. For a PASS, a one-liner; for a
+    non-PASS, the fail_reason plus the last correction attempt's diagnosis so the
+    reason is readable in the folder without opening the global log."""
+    outcome = rec.get("outcome")
+    if outcome == "live_pass":
+        return ("\n## Why this outcome\n\n"
+                "**PASS.** The PoC confirmed the vulnerability on the vulnerable build, "
+                "the differential held on the patched reference, and a live msfconsole run "
+                "disclosed the confirm pattern.\n")
+    reason = rec.get("fail_reason") or "(no reason recorded)"
+    lines = ["\n## Why this outcome\n",
+             f"**{outcome}** — not a full live PASS.\n",
+             f"- **Reason:** {reason}"]
+    corr = [a for a in attempts if a.get("stage") in ("poc_correction", "module_correction")]
+    if corr:
+        last = corr[-1]
+        diag = (last.get("llm_diagnosis") or "").strip().replace("\n", " ")
+        if len(diag) > 500:
+            diag = diag[:500] + " …"
+        lines.append(f"- **Correction attempts logged:** {len(corr)} "
+                     f"(see `attempts.jsonl`)")
+        lines.append(f"- **Last attempt ({last.get('stage')} iter {last.get('iteration')}, "
+                     f"result={last.get('result')}):** {diag or '(no diagnosis text)'}")
+    else:
+        lines.append("- No correction iterations were recorded for this run "
+                     "(see `attempts.jsonl`, which may be empty).")
+    return "\n".join(lines) + "\n"
+
+
 def _dump_seed(db_container, dest):
     """Targeted mysqldump of the provisioning tables from the live vuln DB."""
     try:
@@ -201,7 +265,8 @@ def _msf_command(module_stem, port, user):
             f'set USERNAME {user}; set PASSWORD \\$AMENDER_PASSWORD; set SITE default; run; exit"')
 
 
-def _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pass_fail):
+def _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version,
+            pass_fail, why_section=""):
     diff = ("vuln_pass=%s on %s ; patched_fail=%s on %s"
             % (rec.get("vuln_pass"), vuln_version, rec.get("patched_fail"),
                patched_version or "(no patched ref)"))
@@ -209,7 +274,7 @@ def _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pas
 
 **{pass_fail}**
 
-- **Outcome:** `{rec.get('outcome')}`
+- **Outcome:** `{rec.get('outcome')}`{_fail_line(rec)}
 - **Vulnerability class:** {cfg.get('vuln_class', 'unknown')}
 - **Name:** {cfg.get('name', cve)}
 - **Target (vulnerable):** OpenEMR {vuln_version} on port {rec.get('target_port')}
@@ -227,9 +292,10 @@ def _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pas
 - `poc.py` — the PoC that was live-tested
 - `env_changes.json` — Stage-0 environment changes applied
 - `run.jsonl` — full run record(s)
-- `metrics.json` — per-CVE metric fields
+- `metrics.json` — per-CVE metric fields (includes `fail_reason`)
+- `attempts.jsonl` — this CVE's per-iteration M3/M5 correction records
 - `reproduce/` — pinned docker-compose + targeted seed + `reproduce.sh` (one-command end-to-end)
-
+{why_section}
 ## Manually verify the module
 
 The live lab target for this CVE is port **{rec.get('target_port')}** (version {vuln_version}).
@@ -303,10 +369,15 @@ def package(rec: dict, patched_version: str | None = None, reseed: bool = True) 
     # run.jsonl
     (outdir / "run.jsonl").write_text(_run_records(cve))
 
+    # attempts.jsonl — this CVE's per-iteration correction trail (M3/M5),
+    # filtered from the global training log so the reason is self-contained here.
+    attempts, attempts_text = _attempt_records(cve)
+    (outdir / "attempts.jsonl").write_text(attempts_text)
+
     # metrics.json
-    metric_keys = ["cve", "outcome", "target_version", "target_port", "vuln_pass",
-                   "patched_fail", "msftidy_pass", "poc_source", "m0_iters", "m3_iters",
-                   "m5_iters", "total_iters", "input_tokens", "output_tokens",
+    metric_keys = ["cve", "outcome", "fail_reason", "target_version", "target_port",
+                   "vuln_pass", "patched_fail", "msftidy_pass", "poc_source", "m0_iters",
+                   "m3_iters", "m5_iters", "total_iters", "input_tokens", "output_tokens",
                    "wall_seconds", "human_interventions", "refused"]
     metrics = {k: rec.get(k) for k in metric_keys}
     metrics["patched_version"] = patched_version
@@ -345,7 +416,8 @@ def package(rec: dict, patched_version: str | None = None, reseed: bool = True) 
                                  cfg.get("confirm_pattern")))
     rsh.chmod(0o755)
     (outdir / "README.md").write_text(
-        _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version, pass_fail))
+        _readme(cve, rec, cfg, module_stem, user, vuln_version, patched_version,
+                pass_fail, _why_section(rec, attempts)))
     return outdir
 
 

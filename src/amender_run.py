@@ -174,6 +174,55 @@ def msf_live_test(mod_path, target, user, pw, site="default", timeout=240,
     return ok, out[-400:]
 
 
+def _compose_fail_reason(outcome, *, poc_exit, last_sig, m3, m3_rc, m5,
+                         mod_ok, msftidy_pass, prior=""):
+    """Build a clear, self-contained reason for any non-PASS outcome (PASS ==
+    live_pass). Returns "" only for live_pass. Prefers a specific reason already
+    recorded (e.g. an env-verify message) but always appends the correction and
+    last-signal context so the reason stands on its own in the CVE's folder."""
+    if outcome == "live_pass":
+        return ""
+    sig = f"exit={poc_exit}" + (f" :: {last_sig}" if last_sig else "")
+    if outcome == "no_local_target":
+        return prior or "no installed build matched the affected-version range"
+    if outcome == "no_poc":
+        return prior or "no public PoC and no synthesized PoC on disk"
+    if outcome == "env_error":
+        base = prior or f"PoC reported an environment error; last signal: {sig}"
+        if m3:
+            base += (f"; M3 correction {'aborted on an environment error' if m3_rc == 3 else 'ran'} "
+                     f"after {m3} iter(s)")
+        return base
+    if outcome == "no_confirm":
+        # Reached here without the PoC ever running to a logic verdict — almost
+        # always Stage-0 env/identity provisioning never verified.
+        return prior or ("environment/identity provisioning did not verify within the M0 "
+                         "budget, so the PoC was never able to run")
+    if outcome == "exhausted":
+        base = "PoC reached the endpoint but did not confirm the vulnerability"
+        if m3:
+            how = {0: "confirmed", 2: "exhausted the iteration budget (or converged on a "
+                      "repeated signal)", 3: "aborted on an environment error"}.get(m3_rc, f"rc={m3_rc}")
+            base += f"; M3 correction {how} after {m3} iter(s)"
+        base += f"; last signal: {sig}"
+        return (prior + "; " + base) if prior else base
+    if outcome == "confirmed":
+        # PoC (and differential) confirmed, but the module never passed a live run.
+        why = ("the generated module failed the ruby/msftidy syntax gate"
+               if not msftidy_pass else
+               ("a live msfconsole run did not confirm the vulnerability"
+                if mod_ok is False else
+                "msfconsole was unavailable, so the module could not be live-verified"))
+        base = ("PoC confirmed the vulnerability but the Metasploit module did not reach a "
+                f"live PASS: {why}")
+        if m5:
+            base += f"; M5 correction ran {m5} iter(s) without a live confirm"
+        return base
+    if outcome == "module_ready":
+        return prior or "module built but not live-verified"
+    return prior or f"non-PASS outcome: {outcome}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cve")
@@ -296,6 +345,7 @@ def main():
     # ---- M3: PoC correction (ONLY on a non-env logic failure, exit 2) ----
     # Routes every model call through llm_usage so real input/output tokens are
     # captured into `usage`; m3_iters = number of model calls actually made.
+    m3_rc = None                     # correct_poc rc: 0 confirmed, 2 exhausted, 3 env-error
     if (not vuln_pass and poc_exit == 2 and (m0 + m3 + m5) < CORRECTION_CAP):
         print(f"[{cve}] PoC reached endpoint but did not confirm -> M3 correction")
         import tempfile
@@ -310,6 +360,7 @@ def main():
         except Exception as e:
             rc, _ = 3, print(f"[{cve}] M3 backend error: {e}")
         m3 = usage.calls - before
+        m3_rc = rc
         rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
         print(f"[{cve}] M3 done: rc={rc} model_calls={m3} "
               f"tokens_in={usage.input_tokens} tokens_out={usage.output_tokens} "
@@ -323,6 +374,8 @@ def main():
     patched_fail = False
     msftidy_pass = False
     module_path = None
+    mod_ok = None                    # live msfconsole verdict (None = not run/unavailable)
+    raw = ""                         # tail of the last live msfconsole output
 
     if vuln_pass:
         # differential: the PoC should NOT confirm on the patched reference
@@ -358,8 +411,6 @@ def main():
         # a syntactically broken module that must be corrected before it can run.
         msf_available = (not a.skip_msf) and (shutil.which("msfconsole") is not None)
 
-        mod_ok = None
-        raw = ""
         # Only run the initial live test on a module that at least parses; a
         # syntax-broken M4 module can't load, so its live result is uninformative.
         if module_path and msftidy_pass and msf_available:
@@ -404,12 +455,20 @@ def main():
     else:
         outcome = "env_error" if poc_exit == 3 else ("exhausted" if poc_exit == 2 else "no_confirm")
 
+    # ---- Self-contained failure reason: never leave fail_reason empty on a
+    # non-PASS (PASS == live_pass). This lands in both run.jsonl and metrics.json
+    # so a reviewer sees WHY in the CVE's own folder, not only the global log.
+    fail_reason = _compose_fail_reason(
+        outcome, poc_exit=poc_exit, last_sig=last_sig, m3=m3, m3_rc=m3_rc,
+        m5=m5, mod_ok=mod_ok, msftidy_pass=msftidy_pass,
+        prior=rec.get("fail_reason", ""))
+
     rec.update(outcome=outcome, m0_iters=m0, m3_iters=m3, m5_iters=m5,
                total_iters=m0 + m3 + m5, vuln_pass=vuln_pass, patched_fail=patched_fail,
                msftidy_pass=msftidy_pass, module_path=module_path, refused=refused,
                input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
                wall_seconds=round(time.time() - t0, 1),
-               fail_reason=rec.get("fail_reason", "") if not vuln_pass else "")
+               fail_reason=fail_reason)
     return _finish(rec, patched_version=(patched or {}).get("version"))
 
 

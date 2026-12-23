@@ -86,8 +86,11 @@ def apply(cfg, target, pw):
     reqs = cfg.get("env_requirements") or _derive(cfg)
     changes = []
 
-    def add(action, status, detail=""):
-        changes.append({"action": action, "detail": detail, "status": status})
+    def add(action, status, detail="", description=""):
+        # action = machine key the isolation checks match on (keep stable);
+        # description = plain-English summary for a human reviewer.
+        changes.append({"action": action, "description": description,
+                        "detail": detail, "status": status})
 
     for r in reqs:
         kind = r if isinstance(r, str) else r.get("kind")
@@ -97,22 +100,31 @@ def apply(cfg, target, pw):
                 stage0.ensure_user_password(port, app, dbhost, "admin", pw)
                 ok = stage0.login_302(port, "admin", pw)
                 add("ensure_admin_credential", "verified" if ok else "failed",
-                    "admin login 302=%s" % ok)
+                    "admin login 302=%s" % ok,
+                    "Set a known password on the built-in 'admin' account and "
+                    + ("verified it can log in" if ok else "COULD NOT verify its login"))
             elif kind in ("ensure_lowpriv", "ensure_clinician"):
                 role = "lowpriv" if kind == "ensure_lowpriv" else "clinician"
                 u, grp, fn, ln = GROUPS[role]
                 stage0.ensure_user(port, app, dbhost, u, grp, fn, ln, pw)
                 ok = stage0.login_302(port, u, pw)
+                rolephrase = ("non-admin Front-Office" if role == "lowpriv"
+                              else "non-admin Clinician")
                 add("ensure_%s_user" % role, "verified" if ok else "failed",
-                    "%s login 302=%s" % (role, ok))
+                    "%s login 302=%s" % (role, ok),
+                    f"Created and {'verified' if ok else 'COULD NOT verify'} a {rolephrase} "
+                    f"'{u}' user (the low-privilege identity the exploit authenticates as)")
             elif kind == "enable_optional_module":
                 res = stage0.ensure_faxsms(port, app, dbhost)
-                add("enable_required_module", "applied", str(res))
+                add("enable_required_module", "applied", str(res),
+                    "Enabled the optional Fax/SMS module the vulnerable endpoint needs")
             elif kind == "oauth_client":
                 oc = stage0.ensure_oauth(port)
                 ok = bool(oc and oc.get("client_id"))
                 add("register_oauth_client", "verified" if ok else "failed",
-                    "client registered=%s" % ok)
+                    "client registered=%s" % ok,
+                    "Registered an OAuth2/API client for the REST/FHIR surface and "
+                    + ("obtained a token" if ok else "FAILED to obtain a token"))
             elif kind == "seed_target_records":
                 # seed N cross-user portal records so a cross-record access is observable
                 n = int(arg.get("count", 2))
@@ -125,11 +137,15 @@ def apply(cfg, target, pw):
                     stage0_portal.provision_patient(port, pid, uname, pw,
                                                     "%s@example.com" % uname, lname=lname)
                     seeded.append({"record_id": pid, "login": uname, "marker": lname})
-                add("seed_target_records", "applied", {"count": n, "records": seeded})
+                add("seed_target_records", "applied", {"count": n, "records": seeded},
+                    f"Seeded {n} patient-portal account(s) (pid>=900100) so a cross-record "
+                    "access can be observed; the live test logs in as the first one")
             else:
-                add(str(kind), "noop", "unknown requirement")
+                add(str(kind), "noop", "unknown requirement",
+                    f"Unrecognized requirement '{kind}' — nothing applied")
         except Exception as e:
-            add(str(kind), "failed", "exception: %s" % e)
+            add(str(kind), "failed", "exception: %s" % e,
+                f"Provisioning step '{kind}' raised an error and did not complete")
     return changes
 
 

@@ -120,12 +120,13 @@ _SYSTEM_PROMPT = textwrap.dedent("""\
     Your task is to fix a Python proof-of-concept (PoC) exploit so that it
     successfully demonstrates the vulnerability against the target.
 
-    Rules:
-    1. Output ONLY a unified diff (--- a/poc.py +++ b/poc.py format).
-       No prose, no markdown code fences, no explanations outside the diff.
-    2. The diff must be applicable with: patch -p0 < fix.patch
-    3. Make the minimal change that fixes the reported error.
-    4. Never remove safety guards, never change the target URL, credentials,
+    Correction method = reflection by WHOLE-FILE REWRITE:
+    1. Output the COMPLETE corrected PoC file, in full, ready to save and run
+       as-is. Rewrite the whole file — NEVER a unified diff or patch.
+    2. Wrap the file in a single ```python ... ``` fence and output nothing
+       outside it (no prose, no explanations).
+    3. Make the smallest set of changes that fixes the reported failure.
+    4. Never remove safety guards; never change the target URL, credentials,
        or file paths unless they are clearly the source of the bug.
     5. If you cannot determine a fix, output exactly: CANNOT_FIX
 """)
@@ -145,41 +146,24 @@ def _build_user_message(poc_source: str, error_output: str, iteration: int) -> s
         {error_output[:3000]}
         ```
 
-        Produce the unified diff to fix this PoC.
+        Return the COMPLETE corrected PoC file (whole-file rewrite, no diff).
     """)
 
 
-# ---------------------------------------------------------------------------
-# Apply a unified diff to a file
-# ---------------------------------------------------------------------------
+def _extract_file(llm_text: str) -> str:
+    """Pull the full file body from the model's reply: the contents of a single
+    fenced code block if present, else the raw text. Whole-file rewrite — no
+    diff/patch parsing."""
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", llm_text, re.DOTALL)
+    body = m.group(1) if m else llm_text
+    return body.strip("\n") + "\n"
 
-def _apply_diff(diff_text: str, poc_path: Path) -> tuple[bool, str]:
-    """
-    Write diff to a temp file and apply with `patch`.
-    Returns (success: bool, message: str).
-    """
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".patch", delete=False, encoding="utf-8"
-    ) as fh:
-        fh.write(diff_text)
-        patch_file = fh.name
 
-    try:
-        with open(patch_file, "r") as pf:
-            result = subprocess.run(
-                ["patch", "-p0", str(poc_path)],
-                stdin=pf,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-        if result.returncode == 0:
-            return True, result.stdout.strip()
-        return False, (result.stdout + result.stderr).strip()
-    except Exception as exc:  # noqa: BLE001
-        return False, str(exc)
-    finally:
-        Path(patch_file).unlink(missing_ok=True)
+def _signal(exit_code: int, output: str) -> tuple:
+    """Key response signal for the convergence check: exit code, output length,
+    and the last non-empty line (status/confirm/fail marker)."""
+    lines = [ln for ln in output.strip().splitlines() if ln.strip()]
+    return (exit_code, len(output), lines[-1][:160] if lines else "")
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +231,7 @@ def correction_loop(
         initial_error = "PoC exited with code 2 (logic failure). No error log provided."
 
     current_error = initial_error
+    prev_signal = None          # for the convergence (stuck-loop) check
 
     print(f"[M3] Starting correction loop — CVE {cve}, max {max_iter} iterations.")
     print(f"[M3] PoC:   {poc_path}")
@@ -305,49 +290,27 @@ def correction_loop(
             )
             return 2
 
-        # ── Extract diff block if wrapped in fences ────────────────────────
-        diff_match = re.search(r"```(?:diff|patch)?\n(.*?)```", llm_text, re.DOTALL)
-        diff_text = diff_match.group(1) if diff_match else llm_text
-
-        # Extract any LLM reasoning outside the diff block.
-        reasoning = llm_text if not diff_match else (
-            llm_text[:diff_match.start()].strip()
-            + ("\n\n" if llm_text[diff_match.end():].strip() else "")
-            + llm_text[diff_match.end():].strip()
-        ).strip()
-
-        # Full diagnosis: LLM reasoning + extracted diff — records WHY as well as WHAT.
+        # ── Whole-file rewrite: take the complete file the model returned ──
+        new_source = _extract_file(llm_text)
+        reasoning = ""
+        fence = re.search(r"```(?:python|py)?\s*\n.*?```", llm_text, re.DOTALL)
+        if fence:
+            reasoning = (llm_text[:fence.start()] + " " + llm_text[fence.end():]).strip()
         llm_diagnosis_full = (
-            f"[LLM reasoning]\n{reasoning}\n\n[Extracted diff]\n{diff_text[:600]}"
+            f"[LLM reasoning]\n{reasoning}\n\n[Rewritten file head]\n{new_source[:600]}"
             if reasoning
-            else f"[LLM diff only — no reasoning text]\n{diff_text[:600]}"
+            else f"[whole-file rewrite — no reasoning text]\n{new_source[:600]}"
         )
-
-        # ── Apply the diff ────────────────────────────────────────────────
-        applied, apply_msg = _apply_diff(diff_text, poc_path)
-        if not applied:
-            diagnosis = f"patch failed to apply: {apply_msg}"
-            print(f"[M3]  patch error: {apply_msg}")
-            _log_entry(
-                cve=cve, stage="poc_correction", iteration=iteration,
-                poc_path=str(poc_path),
-                timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                input_state_sha=sha_before,
-                command_run=_redact(f"patch -p0 {poc_path}"),
-                exit_code=2,
-                output_snippet=_redact(current_error[:400]),
-                llm_diagnosis=llm_diagnosis_full[:2000],
-                change_made=None,
-                result="PATCH_FAIL",
-            )
-            current_error = (
-                f"Previous diff failed to apply:\n{apply_msg}\n\n"
-                f"Original error:\n{initial_error}"
-            )
+        if len(new_source.strip()) < 20:
+            print("[M3]  model returned an empty/degenerate file — feeding back.")
+            current_error = ("Your reply did not contain a complete PoC file. "
+                             "Return the WHOLE corrected file in a python fence.\n\n"
+                             f"Original error:\n{initial_error}")
             continue
 
+        poc_path.write_text(new_source, encoding="utf-8")   # overwrite wholesale
         sha_after = _sha256(poc_path)
-        print(f"[M3]  Patch applied OK. SHA {sha_before} → {sha_after}")
+        print(f"[M3]  Wrote rewritten PoC ({len(new_source)} bytes). SHA {sha_before} → {sha_after}")
 
         # ── Re-run the PoC ────────────────────────────────────────────────
         print("[M3]  Re-running PoC …")
@@ -375,7 +338,7 @@ def correction_loop(
             exit_code=exit_code,
             output_snippet=_redact(run_output[:400]),
             llm_diagnosis=llm_diagnosis_full[:2000],
-            change_made=diff_text[:800],
+            change_made=new_source[:800],
             result=verdict,
             **usage_fields(llm_usage),
         )
@@ -387,6 +350,16 @@ def correction_loop(
         if exit_code == 3:
             print("[M3] ENV_ERROR — stopping loop.", file=sys.stderr)
             return 3
+
+        # ── Convergence check: a rewrite that reproduces the same exit code AND
+        # the same key response signal as the previous iteration means the loop
+        # is stuck — stop early rather than burn the remaining budget.
+        sig = _signal(exit_code, run_output)
+        if sig == prev_signal:
+            print(f"\n[M3] CONVERGED (stuck) — identical signal to the previous "
+                  f"iteration after {iteration} iters. Stopping early.", file=sys.stderr)
+            return 2
+        prev_signal = sig
 
         # exit_code == 2 — keep going
         current_error = run_output

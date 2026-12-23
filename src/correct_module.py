@@ -134,11 +134,12 @@ _SYSTEM_PROMPT = textwrap.dedent("""\
             (the confirm pattern). A module that merely loads and lints but does
             not actually confirm the vulnerability is NOT fixed.
 
-    Rules:
-    1. Output ONLY a unified diff (--- a/module.rb +++ b/module.rb format).
-       No prose, no markdown code fences, no explanations outside the diff.
-    2. The diff must be applicable with: patch -p0 < fix.patch
-    3. Make the minimal change that fixes the reported failure.
+    Correction method = reflection by WHOLE-FILE REWRITE:
+    1. Output the COMPLETE corrected module (.rb) file, in full, ready to save
+       and load as-is. Rewrite the whole file — NEVER a unified diff or patch.
+    2. Wrap the file in a single ```ruby ... ``` fence and output nothing
+       outside it (no prose, no explanations).
+    3. Make the smallest set of changes that fixes the reported failure.
     4. Never change the CVE, references, or the vulnerability it targets. You
        MAY change request path/params/method, auth/CSRF handling, and the
        confirmation logic when those are why a live run fails to confirm.
@@ -165,8 +166,17 @@ def _build_user_message(rb_source: str, gate_errors: str, iteration: int,
         {gate_errors[:3500]}
         ```
 
-        Produce the unified diff that makes the module pass all attached checks.
+        Return the COMPLETE corrected module file (whole-file rewrite, no diff).
     """)
+
+
+def _extract_file(llm_text: str) -> str:
+    """Pull the full .rb body from the model's reply: the contents of a single
+    fenced code block if present, else the raw text. Whole-file rewrite — no
+    diff/patch parsing."""
+    m = re.search(r"```(?:ruby|rb)?\s*\n(.*?)```", llm_text, re.DOTALL)
+    body = m.group(1) if m else llm_text
+    return body.strip("\n") + "\n"
 
 
 def _query_llm(user_message: str, model: str):
@@ -175,30 +185,8 @@ def _query_llm(user_message: str, model: str):
     return query_claude(full_prompt, system=None, model=model, timeout=300)
 
 
-# ---------------------------------------------------------------------------
-# Apply a unified diff
-# ---------------------------------------------------------------------------
-
-def _apply_diff(diff_text: str, rb_path: Path) -> tuple[bool, str]:
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".patch", delete=False, encoding="utf-8"
-    ) as fh:
-        fh.write(diff_text)
-        patch_file = fh.name
-
-    try:
-        with open(patch_file) as pf:
-            result = subprocess.run(
-                ["patch", "-p0", str(rb_path)],
-                stdin=pf, capture_output=True, text=True, timeout=30,
-            )
-        if result.returncode == 0:
-            return True, result.stdout.strip()
-        return False, (result.stdout + result.stderr).strip()
-    except Exception as exc:
-        return False, str(exc)
-    finally:
-        Path(patch_file).unlink(missing_ok=True)
+# The correction method is whole-file rewrite per SKILL.md: the model returns
+# the complete .rb file, which is written wholesale. No unified-diff/patch step.
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +219,7 @@ def correction_loop(
     print(f"[M5] Live-test driven: {live_test is not None}")
 
     current_errors = initial_gate_errors
+    prev_signal = None          # for the convergence (stuck-loop) check
 
     for iteration in range(1, max_iter + 1):
         print(f"\n[M5] ── Iteration {iteration}/{max_iter} ──────────────────────────────")
@@ -268,7 +257,7 @@ def correction_loop(
 
         # ── CANNOT_FIX guard ──────────────────────────────────────────────
         if llm_text.strip() == "CANNOT_FIX":
-            diagnosis = "LLM declared CANNOT_FIX — no diff produced."
+            diagnosis = "LLM declared CANNOT_FIX — no rewrite produced."
             print(f"[M5]  {diagnosis}")
             _log_entry(
                 cve=cve, stage="module_correction", iteration=iteration,
@@ -285,53 +274,27 @@ def correction_loop(
             )
             return 2
 
-        # ── Extract diff block if wrapped in fences ────────────────────────
-        diff_match = re.search(r"```(?:diff|patch|ruby)?\n(.*?)```", llm_text, re.DOTALL)
-        diff_text = diff_match.group(1) if diff_match else llm_text
-
-        # Extract any LLM reasoning text outside the diff block (before/after fences).
-        # If the whole response IS the diff (no fences), reasoning is empty.
-        reasoning = llm_text if not diff_match else (
-            llm_text[:diff_match.start()].strip()
-            + ("\n\n" if llm_text[diff_match.end():].strip() else "")
-            + llm_text[diff_match.end():].strip()
-        ).strip()
-
-        # Build a full diagnosis: LLM reasoning (if any) + the extracted diff.
-        # Stored in llm_diagnosis so every log entry records WHY the model
-        # made the change, not just WHAT it changed (which goes in change_made).
+        # ── Whole-file rewrite: take the complete module the model returned ──
+        new_source = _extract_file(llm_text)
+        reasoning = ""
+        fence = re.search(r"```(?:ruby|rb)?\s*\n.*?```", llm_text, re.DOTALL)
+        if fence:
+            reasoning = (llm_text[:fence.start()] + " " + llm_text[fence.end():]).strip()
         llm_diagnosis_full = (
-            f"[LLM reasoning]\n{reasoning}\n\n[Extracted diff]\n{diff_text[:600]}"
+            f"[LLM reasoning]\n{reasoning}\n\n[Rewritten file head]\n{new_source[:600]}"
             if reasoning
-            else f"[LLM diff only — no reasoning text]\n{diff_text[:600]}"
+            else f"[whole-file rewrite — no reasoning text]\n{new_source[:600]}"
         )
-
-        # ── Apply the diff ────────────────────────────────────────────────
-        applied, apply_msg = _apply_diff(diff_text, rb_path)
-        if not applied:
-            diagnosis = f"patch failed to apply: {apply_msg}"
-            print(f"[M5]  patch error: {apply_msg}")
-            _log_entry(
-                cve=cve, stage="module_correction", iteration=iteration,
-                poc_path=str(rb_path),
-                timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                input_state_sha=sha_before,
-                command_run=f"patch -p0 {rb_path}",
-                exit_code=2,
-                output_snippet=current_errors[:400],
-                llm_diagnosis=llm_diagnosis_full[:2000],
-                change_made=None,
-                result="PATCH_FAIL",
-                **usage_fields(llm_usage),
-            )
-            current_errors = (
-                f"Previous diff failed to apply:\n{apply_msg}\n\n"
-                f"Original gate errors:\n{initial_gate_errors}"
-            )
+        if len(new_source.strip()) < 40 or "Msf::" not in new_source:
+            print("[M5]  model returned an empty/degenerate module — feeding back.")
+            current_errors = ("Your reply did not contain a complete Metasploit module. "
+                              "Return the WHOLE corrected .rb file in a ruby fence.\n\n"
+                              f"Original gate errors:\n{initial_gate_errors}")
             continue
 
+        rb_path.write_text(new_source, encoding="utf-8")   # overwrite wholesale
         sha_after = _sha256(rb_path)
-        print(f"[M5]  Patch applied OK. SHA {sha_before} → {sha_after}")
+        print(f"[M5]  Wrote rewritten module ({len(new_source)} bytes). SHA {sha_before} → {sha_after}")
 
         # ── Re-run both gates ─────────────────────────────────────────────
         print("[M5]  Re-running gates …")
@@ -367,7 +330,7 @@ def correction_loop(
             exit_code=0 if done else 2,
             output_snippet=(gate_output + ("\nχ₃ live: " + str(live_ok) if live_test else ""))[:400],
             llm_diagnosis=llm_diagnosis_full[:2000],
-            change_made=diff_text[:800],
+            change_made=new_source[:800],
             result=verdict,
             **usage_fields(llm_usage),
         )
@@ -375,6 +338,15 @@ def correction_loop(
         if done:
             print(f"\n[M5] ✓ CONFIRMED after {iteration} iteration(s). Module fixed.")
             return 0
+
+        # ── Convergence check: a rewrite that reproduces the same gate/live
+        # signal as the previous iteration means the loop is stuck — stop early.
+        sig = (ok1, ok2, live_ok, out1[:160], out2[:160], (live_raw or "")[-160:])
+        if sig == prev_signal:
+            print(f"\n[M5] CONVERGED (stuck) — identical signal to the previous "
+                  f"iteration after {iteration} iters. Stopping early.", file=sys.stderr)
+            return 2
+        prev_signal = sig
 
         if ok1 and ok2 and live_ok is False:
             # Syntactically valid + lints, but a real run did not disclose the

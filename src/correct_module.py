@@ -125,45 +125,54 @@ def _check_claude_cli() -> None:
 _SYSTEM_PROMPT = textwrap.dedent("""\
     You are AMENDER, an expert Metasploit module developer.
     Your task is to fix a Metasploit Ruby auxiliary module so that it passes
-    two automated quality gates:
+    these checks:
 
         χ₁  ruby -c <module.rb>          — Ruby syntax check
         χ₂  msftidy.rb <module.rb>       — Metasploit style/lint (only [ERROR] lines block)
+        χ₃  live msfconsole run          — (when a live test is attached) a real run
+            against the vulnerable target MUST disclose the expected evidence
+            (the confirm pattern). A module that merely loads and lints but does
+            not actually confirm the vulnerability is NOT fixed.
 
     Rules:
     1. Output ONLY a unified diff (--- a/module.rb +++ b/module.rb format).
        No prose, no markdown code fences, no explanations outside the diff.
     2. The diff must be applicable with: patch -p0 < fix.patch
-    3. Make the minimal change that fixes the reported error.
-    4. Never change the module's core exploit logic, CVE, references, or
-       vulnerability-specific parameters unless they are clearly the bug source.
+    3. Make the minimal change that fixes the reported failure.
+    4. Never change the CVE, references, or the vulnerability it targets. You
+       MAY change request path/params/method, auth/CSRF handling, and the
+       confirmation logic when those are why a live run fails to confirm.
     5. [WARNING] lines from msftidy do NOT need to be fixed — only [ERROR] lines do.
-    6. If you cannot determine a fix, output exactly: CANNOT_FIX
+    6. Do NOT hardcode SSL/TLS on in the module; the live harness sets the SSL
+       datastore option to match the target's scheme.
+    7. If you cannot determine a fix, output exactly: CANNOT_FIX
 """)
 
 
-def _build_user_message(rb_source: str, gate_errors: str, iteration: int) -> str:
+def _build_user_message(rb_source: str, gate_errors: str, iteration: int,
+                        context: str | None = None) -> str:
+    ctx = f"\n### Ground-truth facts (the working PoC + patch/vuln details)\n```\n{context[:4000]}\n```\n" if context else ""
     return textwrap.dedent(f"""\
         ## Iteration {iteration}
-
+        {ctx}
         ### Module source (current version)
         ```ruby
         {rb_source}
         ```
 
-        ### Gate failures
+        ### Failure to fix
         ```
-        {gate_errors[:3000]}
+        {gate_errors[:3500]}
         ```
 
-        Produce the unified diff to fix these gate failures.
+        Produce the unified diff that makes the module pass all attached checks.
     """)
 
 
 def _query_llm(user_message: str, model: str):
     """Returns (response_text, usage_dict_or_None), capturing token usage."""
     full_prompt = f"{_SYSTEM_PROMPT}\n\n---\n\n{user_message}"
-    return query_claude(full_prompt, system=None, model=model, timeout=180)
+    return query_claude(full_prompt, system=None, model=model, timeout=300)
 
 
 # ---------------------------------------------------------------------------
@@ -205,12 +214,21 @@ def correction_loop(
     model: str,
     max_iter: int,
     usage_sink=None,
+    live_test=None,
+    context: str | None = None,
 ) -> int:
+    """Correct a module until it passes the gates AND (if a live_test callable is
+    attached) a real msfconsole run confirms the vulnerability.
+
+    live_test() -> (ok, raw): ok True = confirmed, False = ran but did not confirm,
+    None = cannot verify live (e.g. msfconsole absent) -> fall back to gates only.
+    context: ground-truth facts (working PoC + vuln details) fed to the model."""
     _check_claude_cli()
 
     print(f"[M5] Starting module correction loop — CVE {cve}, max {max_iter} iterations.")
     print(f"[M5] Module: {rb_path}")
     print(f"[M5] Model:  {model}  (via `claude` CLI)")
+    print(f"[M5] Live-test driven: {live_test is not None}")
 
     current_errors = initial_gate_errors
 
@@ -223,7 +241,7 @@ def correction_loop(
         print("[M5]  Querying `claude` CLI …")
         try:
             llm_text, llm_usage = _query_llm(
-                _build_user_message(rb_source, current_errors, iteration),
+                _build_user_message(rb_source, current_errors, iteration, context),
                 model=model,
             )
             if usage_sink is not None:
@@ -324,27 +342,51 @@ def correction_loop(
         print(f"[M5]  χ₂={status2}: {out2[:120]}")
 
         gate_output = f"χ₁ {status1}: {out1}\nχ₂ {status2}: {out2}"
-        verdict = "CONFIRMED" if (ok1 and ok2) else "FAIL"
+
+        # ── χ₃: live msfconsole confirmation (only once the gates pass) ───
+        live_ok = None
+        live_raw = ""
+        if ok1 and ok2 and live_test is not None:
+            print("[M5]  Gates pass — running live msfconsole confirmation …")
+            try:
+                live_ok, live_raw = live_test()
+            except Exception as exc:  # noqa: BLE001
+                live_ok, live_raw = False, f"live test raised: {exc}"
+            print(f"[M5]  χ₃ live confirm: {live_ok}")
+
+        # Done only when gates pass AND (no live test, or live can't verify, or live confirms).
+        done = ok1 and ok2 and (live_test is None or live_ok is None or live_ok)
+        verdict = "CONFIRMED" if done else "FAIL"
 
         _log_entry(
             cve=cve, stage="module_correction", iteration=iteration,
             poc_path=str(rb_path),
             timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             input_state_sha=sha_after,
-            command_run=f"ruby -c {rb_path} && ruby msftidy.rb {rb_path}",
-            exit_code=0 if (ok1 and ok2) else 2,
-            output_snippet=gate_output[:400],
+            command_run=f"ruby -c {rb_path} && msftidy + live msfconsole run",
+            exit_code=0 if done else 2,
+            output_snippet=(gate_output + ("\nχ₃ live: " + str(live_ok) if live_test else ""))[:400],
             llm_diagnosis=llm_diagnosis_full[:2000],
             change_made=diff_text[:800],
             result=verdict,
             **usage_fields(llm_usage),
         )
 
-        if ok1 and ok2:
+        if done:
             print(f"\n[M5] ✓ CONFIRMED after {iteration} iteration(s). Module fixed.")
             return 0
 
-        current_errors = gate_output
+        if ok1 and ok2 and live_ok is False:
+            # Syntactically valid + lints, but a real run did not disclose the
+            # evidence. Feed the live output back so the next diff fixes the
+            # actual request/confirmation logic, not the (already-clean) syntax.
+            current_errors = (
+                f"{gate_output}\nχ₃ FAIL: the module loads and lints cleanly but the "
+                f"live msfconsole run did NOT confirm the vulnerability.\n"
+                f"[live run output tail]\n{live_raw}"
+            )
+        else:
+            current_errors = gate_output
         print("[M5]  Still failing — feeding output to next iteration.")
 
     print(

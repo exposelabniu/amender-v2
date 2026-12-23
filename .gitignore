@@ -5,3 +5,6 @@ logs/
 .env
 *.key
 *.pem
+
+# patch(1) backups from M5 diff application
+*.orig

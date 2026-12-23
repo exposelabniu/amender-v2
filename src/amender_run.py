@@ -86,9 +86,11 @@ def build_module(cve):
     m4_usage is the real model usage M4 reported on its AMENDER_M4_USAGE line, so the
     orchestrator can fold M4 tokens into the per-CVE accumulator (M4 is a subprocess)."""
     cfg = ROOT / "data" / f"{slug_of(cve)}.json"
+    # Outer bound must exceed M4's internal CLI retry budget (up to 3x300s + backoff)
+    # so the wrapper never kills M4 mid-retry.
     r = subprocess.run([PY, str(ROOT / "src" / "generate_module.py"),
                         "--config", str(cfg), "--out", str(ROOT / "modules" / "auxiliary")],
-                       capture_output=True, text=True, timeout=180)
+                       capture_output=True, text=True, timeout=960)
     out = r.stdout + r.stderr
     m4_usage = None
     mu = re.search(r"AMENDER_M4_USAGE=(\{.*\})", out)
@@ -104,6 +106,27 @@ def build_module(cve):
     return module_path, (r.returncode == 0), m4_usage
 
 
+def _patch_facts(cve, cfg, poc_path, confirm_pattern):
+    """Ground-truth facts for M5 when driving a live-test correction: the vuln
+    details from the config plus the working PoC source. Gives the model what a
+    real run must reproduce so it fixes request/confirm logic, not just syntax."""
+    keys = ("name", "description", "vuln_class", "vuln_endpoint", "vuln_method",
+            "vuln_params", "csrf", "csrf_token_source", "auth_endpoint",
+            "auth_method", "default_filepath", "confirm_pattern", "fail_markers")
+    facts = {k: cfg[k] for k in keys if k in cfg}
+    facts["cve"] = cve
+    if confirm_pattern:
+        facts["confirm_pattern"] = confirm_pattern
+    out = [f"CVE: {cve}", "Config facts:", json.dumps(facts, indent=2)]
+    try:
+        src = Path(poc_path).read_text(encoding="utf-8", errors="replace")
+        out += ["", f"Working PoC ({Path(poc_path).name}) — the module must reproduce this:",
+                src[:3000]]
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n".join(out)
+
+
 def ruby_syntax_ok(mod_path):
     if not mod_path or not Path(mod_path).exists():
         return False
@@ -116,16 +139,23 @@ _MSF_HARD_NEGATIVES = ("site id is missing", '"success":false', "login_screen.ph
 
 
 def msf_live_test(mod_path, target, user, pw, site="default", timeout=240,
-                  confirm_pattern=None):
+                  confirm_pattern=None, scheme=None):
     """Load + run the module against the vuln target; return (confirmed, raw).
 
     When the CVE declares a confirm_pattern, the module's output MUST contain it
     (the disclosed content), not merely a self-printed '[+] confirmed' banner. A
-    hard-negative fragment (authz rejection / site error / login bounce) vetoes."""
+    hard-negative fragment (authz rejection / site error / login bounce) vetoes.
+
+    The SSL datastore option is set to match the target's scheme (http -> SSL
+    false, https -> SSL true) so the module speaks the target's protocol. SSL is
+    NOT hardcoded in the generated module — the harness supplies it at run time."""
+    if scheme is None:
+        scheme = "https" if str(target.get("base_url", "")).startswith("https") else "http"
+    ssl = "true" if scheme == "https" else "false"
     use = "auxiliary/" + Path(mod_path).stem
     cmd = ["msfconsole", "-q", "-x",
            f"loadpath {ROOT/'modules'}; use {use}; set RHOSTS {target.get('host', '127.0.0.1')}; "
-           f"set RPORT {target['port']}; set USERNAME {user}; set PASSWORD {pw}; "
+           f"set RPORT {target['port']}; set SSL {ssl}; set USERNAME {user}; set PASSWORD {pw}; "
            f"set SITE {site}; run; exit"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -263,26 +293,55 @@ def main():
         print(f"[{cve}] module={module_path} ruby_syntax_ok={msftidy_pass} "
               f"m4_tokens_in={(m4_usage or {}).get('input_tokens')} "
               f"m4_tokens_out={(m4_usage or {}).get('output_tokens')}")
-        # ---- M5: module correction when the syntax/msftidy gate fails ----
-        if module_path and not msftidy_pass and (m0 + m3 + m5) < CORRECTION_CAP:
-            print(f"[{cve}] module gate failed -> M5 correction")
+
+        # The live test speaks the target's scheme (SSL set to match), and is
+        # re-usable as the χ₃ check that drives M5 below. msf_live_test returns
+        # None for mod_ok when msfconsole is absent (cannot verify live).
+        vuln_scheme = "https" if str(vuln.get("base_url", "")).startswith("https") else "http"
+
+        def _live():
+            return msf_live_test(module_path, vuln, user, pw, scheme=vuln_scheme,
+                                 confirm_pattern=confirm_pattern)
+
+        mod_ok = None
+        raw = ""
+        if module_path and msftidy_pass and not a.skip_msf:
+            mod_ok, raw = _live()
+            print(f"[{cve}] msfconsole live test: {mod_ok}")
+
+        # ---- M5: module correction when the syntax/msftidy gate fails OR the
+        # module loads+lints but a real msfconsole run does not confirm. A
+        # live-failing (but syntactically valid) module is corrected, not left
+        # at outcome=confirmed. msfconsole-absent (mod_ok is None) can't drive a
+        # live correction, so only the syntax gate triggers M5 then.
+        live_failed = (mod_ok is False)
+        if module_path and (not msftidy_pass or live_failed) and (m0 + m3 + m5) < CORRECTION_CAP:
+            if not msftidy_pass:
+                trigger = "ruby -c / msftidy gate failed"
+                print(f"[{cve}] module gate failed -> M5 correction")
+            else:
+                trigger = ("Module loads and lints cleanly (ruby -c OK) but the live "
+                           "msfconsole run did NOT confirm the vulnerability.\n"
+                           f"[live msfconsole output tail]\n{raw}")
+                print(f"[{cve}] live test failed -> M5 correction (confirm logic)")
+            live_cb = _live if mod_ok is not None else None   # only if msfconsole exists
             before = usage.calls
             try:
                 correct_module.correction_loop(
-                    Path(module_path), "ruby -c / msftidy gate failed", cve=cve,
-                    msftidy_path=None, model="claude-opus-5-6",
-                    max_iter=CORRECTION_CAP - m0 - m3, usage_sink=usage)
+                    Path(module_path), trigger, cve=cve, msftidy_path=None,
+                    model="claude-opus-5-6", max_iter=CORRECTION_CAP - m0 - m3,
+                    usage_sink=usage, live_test=live_cb,
+                    context=_patch_facts(cve, cfg, poc_path, confirm_pattern))
             except Exception as e:
                 print(f"[{cve}] M5 backend error: {e}")
             m5 = usage.calls - before
             msftidy_pass = ruby_syntax_ok(module_path)
             rec.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+            # Final live verdict after correction (the loop may have fixed it).
+            if module_path and msftidy_pass and not a.skip_msf:
+                mod_ok, raw = _live()
             print(f"[{cve}] M5 done: model_calls={m5} tokens_in={usage.input_tokens} "
-                  f"tokens_out={usage.output_tokens} ruby_syntax_ok={msftidy_pass}")
-        mod_ok = None
-        if module_path and msftidy_pass and not a.skip_msf:
-            mod_ok, raw = msf_live_test(module_path, vuln, user, pw, confirm_pattern=confirm_pattern)
-            print(f"[{cve}] msfconsole live test: {mod_ok}")
+                  f"tokens_out={usage.output_tokens} ruby_syntax_ok={msftidy_pass} live={mod_ok}")
         outcome = "live_pass" if mod_ok else ("confirmed" if vuln_pass else "module_ready")
     else:
         outcome = "env_error" if poc_exit == 3 else ("exhausted" if poc_exit == 2 else "no_confirm")

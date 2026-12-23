@@ -16,6 +16,10 @@ import json
 import os
 import shutil
 import subprocess
+import time
+
+# API error statuses worth retrying (overload / rate-limit / transient 5xx).
+_RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 
 # Single source of truth for the model id. Overridable with AMENDER_MODEL.
 # (The former default "claude-opus-5-6" now 404s on this account; the CLI answers a
@@ -25,12 +29,17 @@ DEFAULT_MODEL = os.environ.get("AMENDER_MODEL", "claude-opus-5-6")
 
 
 def query_claude(prompt: str, system: str | None = None,
-                 model: str | None = None, timeout: int = 180):
+                 model: str | None = None, timeout: int = 300,
+                 retries: int = 2, backoff: float = 5.0):
     """Run the claude CLI; return (text, usage_dict_or_None).
 
     usage_dict keys: input_tokens, output_tokens, cache_read_input_tokens, cost_usd, model,
     duration_ms. Raises RuntimeError on CLI absence / non-zero exit (callers already catch this).
-    """
+
+    Transient failures (a CLI timeout, a non-zero exit, or a retryable API status such as
+    429/503/529) are retried up to `retries` extra times with linear backoff before giving up,
+    so one slow `claude` response never abandons a whole correction loop. A non-retryable API
+    error (e.g. a 404 bad-model) fails fast without burning retries."""
     model = model or DEFAULT_MODEL
     # Primary backend: the `claude` CLI (JSON envelope carries real usage).
     cli_err = None
@@ -39,22 +48,37 @@ def query_claude(prompt: str, system: str | None = None,
         if system:
             cmd += ["--system-prompt", system]
         cmd += ["-p", prompt]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        if result.returncode == 0:
-            # A bad/unavailable model (or other API error) comes back as rc=0 with
-            # is_error=true and zero usage. Treat that as a failure, not a 0-token
-            # success, so token accounting is never silently zeroed.
+        for attempt in range(retries + 1):
+            transient = False
             try:
-                env = json.loads(result.stdout.strip())
-            except (json.JSONDecodeError, ValueError):
-                env = None
-            if isinstance(env, dict) and env.get("is_error"):
-                cli_err = ("`claude` CLI returned an API error "
-                           f"({env.get('api_error_status')}): {str(env.get('result'))[:200]}")
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                cli_err = f"`claude` CLI timed out after {timeout}s"
+                transient = True
             else:
-                return parse_envelope(result.stdout.strip(), model)
-        else:
-            cli_err = f"`claude` CLI exited {result.returncode}: {result.stderr.strip()[:300]}"
+                if result.returncode == 0:
+                    # A bad/unavailable model (or other API error) comes back as rc=0 with
+                    # is_error=true and zero usage. Treat that as a failure, not a 0-token
+                    # success, so token accounting is never silently zeroed.
+                    try:
+                        env = json.loads(result.stdout.strip())
+                    except (json.JSONDecodeError, ValueError):
+                        env = None
+                    if isinstance(env, dict) and env.get("is_error"):
+                        status = env.get("api_error_status")
+                        cli_err = ("`claude` CLI returned an API error "
+                                   f"({status}): {str(env.get('result'))[:200]}")
+                        # Overload / rate-limit / 5xx are worth retrying; a 404 bad-model is not.
+                        transient = status in _RETRYABLE_STATUS
+                    else:
+                        return parse_envelope(result.stdout.strip(), model)
+                else:
+                    cli_err = f"`claude` CLI exited {result.returncode}: {result.stderr.strip()[:300]}"
+                    transient = True
+            if transient and attempt < retries:
+                time.sleep(backoff * (attempt + 1))
+                continue
+            break
     else:
         cli_err = "`claude` CLI not found in PATH"
 

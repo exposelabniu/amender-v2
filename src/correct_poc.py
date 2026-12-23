@@ -108,7 +108,7 @@ def _query_llm(user_message: str, model: str = "claude-opus-5-6"):
     Returns (response_text, usage_dict_or_None). Raises RuntimeError on CLI failure.
     """
     full_prompt = f"{_SYSTEM_PROMPT}\n\n---\n\n{user_message}"
-    return query_claude(full_prompt, system=None, model=model, timeout=180)
+    return query_claude(full_prompt, system=None, model=model, timeout=300)
 
 
 # ---------------------------------------------------------------------------

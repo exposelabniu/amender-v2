@@ -130,10 +130,11 @@ def _query_llm(
     system: str,
     user: str,
     model: str = "claude-opus-5-6",
-    timeout: int = 180,
+    timeout: int = 300,
 ):
     """
     Call the 'claude' CLI, capturing token usage. Returns (response_text_or_None, usage_or_None).
+    query_claude retries a transient timeout internally before this raises.
     """
     try:
         return query_claude(user, system=system, model=model, timeout=timeout)

@@ -19,7 +19,7 @@ Correction is capped at 50 iterations total per CVE (M0+M3+M5).
 One JSON record per attempt is written to logs/runs/<cve>.jsonl.
 """
 from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, re, resource, shutil, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -172,6 +172,20 @@ def msf_live_test(mod_path, target, user, pw, site="default", timeout=240,
     else:
         ok = bool(re.search(r"\[\+\].*(confirm|CONFIRMED|vulnerable|disclosed)", out, re.I))
     return ok, out[-400:]
+
+
+def _resource_metrics():
+    """The pipeline's own compute for this run: CPU seconds (user+sys across THIS
+    process and all its children — run_poc, generate_module, msfconsole, the
+    correction CLI) and peak resident memory. getrusage is cumulative over the
+    process lifetime, so reading it at the end of a single-CVE run covers the whole
+    run. On Linux ru_maxrss is in KiB; RUSAGE_CHILDREN reports the largest single
+    child, so peak RSS is the max of self and children, not their sum."""
+    rs = resource.getrusage(resource.RUSAGE_SELF)
+    rc = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu = rs.ru_utime + rs.ru_stime + rc.ru_utime + rc.ru_stime
+    peak_kib = max(rs.ru_maxrss, rc.ru_maxrss)   # Linux: KiB
+    return round(cpu, 2), round(peak_kib / 1024.0, 1)
 
 
 def _compose_fail_reason(outcome, *, poc_exit, last_sig, m3, m3_rc, m5,
@@ -473,6 +487,11 @@ def main():
 
 
 def _finish(rec, patched_version=None):
+    # Resource accounting for the whole run (every exit path lands here).
+    cpu_seconds, peak_memory_mb = _resource_metrics()
+    rec["cpu_seconds"] = cpu_seconds
+    rec["peak_memory_mb"] = peak_memory_mb
+    print(f"[{rec['cve']}] resources: cpu_seconds={cpu_seconds} peak_memory_mb={peak_memory_mb}")
     path = run_logger.write(rec)
     print(f"[{rec['cve']}] outcome={rec['outcome']} -> {path}")
     # Package a per-CVE evidence bundle (never let packaging break a run). The

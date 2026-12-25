@@ -7,7 +7,8 @@ One record per attempt, appended to logs/runs/<cve>.jsonl, with EXACTLY these fi
   m0_iters, m3_iters, m5_iters, total_iters, input_tokens, output_tokens,
   wall_seconds, human_interventions, env_changes[], poc_source,
   msftidy_pass, vuln_pass, patched_fail, refused, module_path,
-  clean_env_restored, env_isolation_ok, env_isolation{}
+  clean_env_restored, env_isolation_ok, env_isolation{},
+  cpu_seconds, peak_memory_mb
 """
 from __future__ import annotations
 import json, os
@@ -20,7 +21,8 @@ FIELDS = ["cve", "attempt", "outcome", "fail_reason", "target_version", "target_
           "m0_iters", "m3_iters", "m5_iters", "total_iters", "input_tokens",
           "output_tokens", "wall_seconds", "human_interventions", "env_changes",
           "poc_source", "msftidy_pass", "vuln_pass", "patched_fail", "refused",
-          "module_path", "clean_env_restored", "env_isolation_ok", "env_isolation"]
+          "module_path", "clean_env_restored", "env_isolation_ok", "env_isolation",
+          "cpu_seconds", "peak_memory_mb"]
 
 DEFAULTS = {"attempt": 1, "outcome": "", "fail_reason": "", "target_version": None,
             "target_port": None, "m0_iters": 0, "m3_iters": 0, "m5_iters": 0,
@@ -29,7 +31,7 @@ DEFAULTS = {"attempt": 1, "outcome": "", "fail_reason": "", "target_version": No
             "poc_source": "", "msftidy_pass": False, "vuln_pass": False,
             "patched_fail": False, "refused": False, "module_path": None,
             "clean_env_restored": False, "env_isolation_ok": False,
-            "env_isolation": {}}
+            "env_isolation": {}, "cpu_seconds": 0.0, "peak_memory_mb": 0.0}
 
 
 def new_record(cve, **kw):

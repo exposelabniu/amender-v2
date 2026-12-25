@@ -16,7 +16,8 @@ whether B's distinctive name leaks. Vuln -> pid becomes B; patched -> stays A.
 Tests the single target given by --target; run it once per build for the differential.
 Exit codes: 0 confirmed, 2 not confirmed (or baseline unreadable), 3 environment error.
 
-STATUS: this rewrite has NOT been executed; running it needed an approval that was not given.
+STATUS: restored from git HEAD after a prose reply was saved over this file (the SyntaxError).
+The exploit logic is unchanged, and this restored copy has not been re-run.
 
 NOTE: "confirm_pattern" in data/cve_2026_25147.json is a prose description, and run_poc.py
 requires it verbatim in the output. This PoC deliberately does not echo it, so run_poc.py

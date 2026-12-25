@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # allow `import batch_exec` under -I
 ROOT = Path(__file__).resolve().parent.parent
-CSV_IN = ROOT / "openemr_cves.csv"
+CSV_IN = ROOT / "openemr_cves_2026.csv"
 CSV_OUT = ROOT / "logs" / "batch_results_2026.csv"
 
 # --- REAL installed builds: version.php (major.minor.patch.realpatch) -> port ---

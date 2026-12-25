@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "logs" / "lab_targets.json"
-CSV_CANDIDATES = [ROOT / "openemr_cves.csv", ROOT / "data" / "openemr_cves.csv"]
+CSV_CANDIDATES = [ROOT / "openemr_cves_2026.csv", ROOT / "data" / "openemr_cves_2026.csv"]
 
 
 def _ver(s):
@@ -39,27 +39,54 @@ def _csv_path():
     raise SystemExit("CVE catalog CSV not found")
 
 
+def _parse_spec(raw):
+    """Parse Affected_Versions into a list of (op, version_tuple) constraints.
+    Handles: '< X', '<= X', '== X'/bare 'X', and ranges '>= A < B' / '>= A <= B'."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    rng = re.search(r">=?\s*v?([\d.]+).*?(<=|<)\s*v?([\d.]+)", raw)
+    if rng:
+        return [(">=", _ver(rng.group(1))), (rng.group(2), _ver(rng.group(3)))]
+    m = re.match(r"(<=|<|==|=)?\s*v?([\d.]+)", raw)
+    if m:
+        op = m.group(1) or "=="
+        return [("==" if op == "=" else op, _ver(m.group(2)))]
+    return None
+
+
 def affected_range(cve_id):
-    """Return (op, version_tuple) parsed from the catalog's Affected_Versions, e.g.
-    ('<', (8,0,0,0)). Operators: '<', '<=', '==' (bare version)."""
+    """Return (constraints, fix_tuple, fix_op, raw) for a CVE, where constraints is the
+    parsed spec list, and (fix_tuple, fix_op) is the upper bound that defines the fix."""
     with open(_csv_path(), encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if r.get("CVE_ID", "").upper() == cve_id.upper():
                 raw = (r.get("Affected_Versions") or "").strip()
-                m = re.match(r"(<=|<|==|=)?\s*v?([\d.]+)", raw)
-                if not m:
+                spec = _parse_spec(raw)
+                if not spec:
                     return None
-                op = m.group(1) or "=="
-                return (op, _ver(m.group(2)), raw)
+                fix_tuple, fix_op = None, None
+                for op, v in spec:
+                    if op in ("<", "<="):
+                        fix_tuple, fix_op = v, op
+                if fix_tuple is None:  # bare/== : fix is just above that version
+                    fix_tuple, fix_op = spec[0][1], "=="
+                return (spec, fix_tuple, fix_op, raw)
     return None
 
 
-def _in_range(vt, op, fix):
-    if op == "<":
-        return vt < fix
-    if op == "<=":
-        return vt <= fix
-    return vt[:len(fix)] == fix[:len(vt)] or vt == fix
+def _in_range(vt, spec):
+    """True if version tuple vt satisfies every constraint in spec (i.e. is vulnerable)."""
+    for op, v in spec:
+        if op == "<" and not (vt < v):
+            return False
+        if op == "<=" and not (vt <= v):
+            return False
+        if op == ">=" and not (vt >= v):
+            return False
+        if op == "==" and not (vt[:len(v)] == v[:len(vt)] or vt == v):
+            return False
+    return True
 
 
 def resolve(cve_id):
@@ -67,7 +94,7 @@ def resolve(cve_id):
     AMENDER_TARGET (host:port or http URL) overrides the vuln target."""
     reg = load_registry()
     ar = affected_range(cve_id)
-    result = {"vuln": None, "patched": None, "affected": ar[2] if ar else None}
+    result = {"vuln": None, "patched": None, "affected": ar[3] if ar else None}
 
     override = os.environ.get("AMENDER_TARGET")
     if override:
@@ -80,10 +107,10 @@ def resolve(cve_id):
     if not ar:
         # unknown range: cannot choose safely
         return result
-    op, fix, _ = ar
+    spec, fix, fix_op, _ = ar
 
-    vuln_candidates = [t for t in reg if _in_range(_ver(t["version"]), op, fix)]
-    patched_candidates = [t for t in reg if not _in_range(_ver(t["version"]), op, fix)
+    vuln_candidates = [t for t in reg if _in_range(_ver(t["version"]), spec)]
+    patched_candidates = [t for t in reg if not _in_range(_ver(t["version"]), spec)
                           and _ver(t["version"]) >= fix]
     if vuln_candidates:
         result["vuln"] = _enrich(max(vuln_candidates, key=lambda t: _ver(t["version"])))

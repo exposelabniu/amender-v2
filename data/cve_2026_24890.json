@@ -1,0 +1,56 @@
+{
+  "cve": "CVE-2026-24890",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Authz Bypass (CVE-2026-24890)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, an authorization bypass vulnerability in the patient portal signature endpoint allows authenticated portal users to upload and overwrite provider signatures by setting `type=admin-signature` and specifying any provider user ID. This could potentially lead to signature forgery on medical documents, legal compliance violations, and fraud. The issue occurs when portal users are allowed to modify provider signatures without proper authorization checks. Version 8.0.0 fixe",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/a29c0f7ac0975429a85cd09a3ff12ee0dcdb4478",
+  "references": [
+    [
+      "CVE",
+      "2026-24890"
+    ],
+    [
+      "CWE",
+      "284"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-xc8x-mfh8-9xvh"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/a29c0f7ac0975429a85cd09a3ff12ee0dcdb4478"
+    ]
+  ],
+  "vuln_class": "authz_bypass",
+  "vuln_endpoint": "/portal/lib/signature.php",
+  "vuln_method": "POST",
+  "vuln_params": {
+    "type": "admin-signature",
+    "provider": "1"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "portal",
+  "default_username": "portal",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_24890.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Portal user overwrites provider signature via type=admin-signature + provider id. Endpoint/param names approximate. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm"
+}

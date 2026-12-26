@@ -1,0 +1,52 @@
+{
+  "cve": "CVE-2026-33303",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.2 Xss (CVE-2026-33303)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Versions prior to 8.0.0.2 are vulnerable to stored cross-site scripting (XSS) via unescaped `portal_login_username` in the portal credential print view. A patient portal user can set their login username to an XSS payload, which then executes in a clinic staff member's browser when they open the \"Create Portal Login\" page for that patient. This crosses from the patient session context into the staff/admin session context. Version 8.0.0.2 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "19-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/c32139b5144b1c704015221520ad2f931e25f10d",
+  "references": [
+    [
+      "CVE",
+      "2026-33303"
+    ],
+    [
+      "CWE",
+      "79"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-cp37-pmfx-5mhm"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/c32139b5144b1c704015221520ad2f931e25f10d"
+    ]
+  ],
+  "vuln_class": "xss",
+  "vuln_endpoint": "/interface/usergroup/portal_login.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "portal",
+  "default_username": "portal",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33303.py",
+  "_affected": "< 8.0.0.2",
+  "_low_confidence_fields": [
+    "endpoint",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Stored XSS via portal_login_username in Create-Portal-Login print view (patient->staff context crossing). Two-step. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, confirm"
+}

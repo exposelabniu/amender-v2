@@ -1,0 +1,52 @@
+{
+  "cve": "CVE-2026-33909",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.3 Sqli (CVE-2026-33909)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0.3, several variables in the MedEx recall/reminder processing code are concatenated directly into SQL queries without parameterization or type casting, enabling SQL injection. Version 8.0.0.3 contains a patch.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/3d11d2fc1622147d4aa6fbca31a471e7402ffc65",
+  "references": [
+    [
+      "CVE",
+      "2026-33909"
+    ],
+    [
+      "CWE",
+      "89"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-6vx2-w9hw-prqj"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/3d11d2fc1622147d4aa6fbca31a471e7402ffc65"
+    ]
+  ],
+  "vuln_class": "sqli",
+  "vuln_endpoint": "/interface/main/messages/messages.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "SQL Statement failed",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "clinician",
+  "default_username": "clinician",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33909.py",
+  "_affected": "< 8.0.0.3",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). SQLi in MedEx recall/reminder code (several vars concatenated). Exact endpoint/params not named. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params"
+}

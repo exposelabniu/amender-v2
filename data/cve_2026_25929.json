@@ -1,0 +1,56 @@
+{
+  "cve": "CVE-2026-25929",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Idor (CVE-2026-25929)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, the document controller\u2019s `patient_picture` context serves the patient\u2019s photo by document ID or patient ID without verifying that the current user is authorized to access that patient. An authenticated user with document ACL can supply another patient\u2019s ID and retrieve their photo. Version 8.0.0 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/fc4d00ecb63561dacd23cb1fed49c64bd1a83258",
+  "references": [
+    [
+      "CVE",
+      "2026-25929"
+    ],
+    [
+      "CWE",
+      "639"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-778w-r8rm-8qhq"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/fc4d00ecb63561dacd23cb1fed49c64bd1a83258"
+    ]
+  ],
+  "vuln_class": "idor",
+  "vuln_endpoint": "/controller.php",
+  "vuln_method": "GET",
+  "vuln_params": {
+    "document": "",
+    "patient_picture": "",
+    "patient_id": "<other-pid>"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "clinician",
+  "default_username": "clinician",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25929.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). document controller patient_picture serves photo by doc/patient id w/o authz. Param shape approximate. | poc=synth-from-scratch | LOW-CONFIDENCE: params, confirm"
+}

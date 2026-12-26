@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-33302",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.2 Authz Bypass (CVE-2026-33302)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to 8.0.0.2, the module ACL function `AclMain::zhAclCheck()` only checks for the presence of any \"allow\" (user or group). It never checks for explicit \"deny\" (allowed=0). As a result, administrators cannot revoke access by setting a user or group to \"deny\"; if the user is in a group that has \"allow,\" access is granted regardless of explicit denies. Version 8.0.0.2 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "19-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/0ef9b1763029e52d43fcb4fd0ebb0769a7ec43d4",
+  "references": [
+    [
+      "CVE",
+      "2026-33302"
+    ],
+    [
+      "CWE",
+      "284"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-v68v-pwc4-8p2m"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/0ef9b1763029e52d43fcb4fd0ebb0769a7ec43d4"
+    ]
+  ],
+  "vuln_class": "authz_bypass",
+  "vuln_endpoint": "",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33302.py",
+  "_affected": "< 8.0.0.2",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm",
+    "method"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). AclMain::zhAclCheck() ignores explicit deny -> deny cannot revoke access. No single endpoint; logic/ACL-wide. Hard to confirm via HTTP. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm, method"
+}

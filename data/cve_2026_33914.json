@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-33914",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.3 Sqli (CVE-2026-33914)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0.3, the PostCalendar module contains a blind SQL injection vulnerability in the `categoriesUpdate` administrative function. The `dels` POST parameter is read via `pnVarCleanFromInput()`, which only strips HTML tags and performs no SQL escaping. The value is then interpolated directly into a raw SQL `DELETE` statement that is executed unsanitized via Doctrine DBAL's `executeStatement()`. Version 8.0.0.3 patches the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "26-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/1b851fc9af84f181ad7a84210a168d0d568cd442",
+  "references": [
+    [
+      "CVE",
+      "2026-33914"
+    ],
+    [
+      "CWE",
+      "89"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-rq3v-38x5-3rm5"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/1b851fc9af84f181ad7a84210a168d0d568cd442"
+    ]
+  ],
+  "vuln_class": "sqli",
+  "vuln_endpoint": "/interface/modules/zend_modules/public/PostCalendar",
+  "vuln_method": "POST",
+  "vuln_params": {
+    "dels": "1)"
+  },
+  "confirm_pattern": "SQL Statement failed",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33914.py",
+  "_affected": "< 8.0.0.3",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Blind SQLi in PostCalendar categoriesUpdate; dels POST interpolated into DELETE (executeStatement). Endpoint path approximate. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params"
+}

@@ -1,0 +1,49 @@
+{
+  "cve": "CVE-2026-32123",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.1 Authz Bypass (CVE-2026-32123)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to 8.0.0.1, sensitivity checks for group encounters are broken because the code only consults form_encounter for sensitivity, while group encounters store sensitivity in form_groups_encounter. As a result, sensitivity is never correctly applied to group encounters, and users who should be restricted from viewing sensitive (e.g. mental health) encounters can view them. This vulnerability is fixed in 8.0.0.1.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "11-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/security/advisories/GHSA-j4mm-wg7q-v57q",
+  "references": [
+    [
+      "CVE",
+      "2026-32123"
+    ],
+    [
+      "CWE",
+      "284"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-j4mm-wg7q-v57q"
+    ]
+  ],
+  "vuln_class": "authz_bypass",
+  "vuln_endpoint": "/interface/patient_file/encounter/forms.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "lowpriv",
+  "default_username": "lowpriv",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_32123.py",
+  "_affected": "< 8.0.0.1",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Group-encounter sensitivity check only reads form_encounter, not form_groups_encounter -> restricted user views sensitive group encounters. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm"
+}

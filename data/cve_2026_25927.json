@@ -1,0 +1,51 @@
+{
+  "cve": "CVE-2026-25927",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Idor (CVE-2026-25927)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0,  the DICOM viewer state API (e.g. upload or state save/load) accepts a document ID (`doc_id`) without verifying that the document belongs to the current user\u2019s authorized patient or encounter. An authenticated user can read or modify DICOM viewer state (e.g. annotations, view settings) for any document by enumerating document IDs. Version 8.0.0 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/security/advisories/GHSA-qj9f-x7v2-hrr7",
+  "references": [
+    [
+      "CVE",
+      "2026-25927"
+    ],
+    [
+      "CWE",
+      "639"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-qj9f-x7v2-hrr7"
+    ]
+  ],
+  "vuln_class": "idor",
+  "vuln_endpoint": "/interface/forms/dicom_viewer/state.php",
+  "vuln_method": "POST",
+  "vuln_params": {
+    "doc_id": "<other-doc-id>"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "clinician",
+  "default_username": "clinician",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25927.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). DICOM viewer state API accepts doc_id w/o ownership check. Endpoint/param approximate. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm"
+}

@@ -1,0 +1,52 @@
+{
+  "cve": "CVE-2026-33915",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.3 Authz Bypass (CVE-2026-33915)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0.3, five insurance company REST API routes are missing the `RestConfig::request_authorization_check()` call that every other data-modifying route in the standard API uses. This allows any authenticated API user to create and modify insurance company records even if their OpenEMR user account does not have administrative ACL permissions. Version 8.0.0.3 patches the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "26-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/976d2a85f024a730955578597a82c083067a72b4",
+  "references": [
+    [
+      "CVE",
+      "2026-33915"
+    ],
+    [
+      "CWE",
+      "284"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-ww94-26v7-x4gp"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/976d2a85f024a730955578597a82c083067a72b4"
+    ]
+  ],
+  "vuln_class": "authz_bypass",
+  "vuln_endpoint": "/apis/default/api/insurance_company",
+  "vuln_method": "POST",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33915.py",
+  "_affected": "< 8.0.0.3",
+  "_low_confidence_fields": [
+    "identity",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). 5 insurance-company REST routes miss request_authorization_check(); any API user can create/modify. API identity approximated. | poc=synth-from-scratch | LOW-CONFIDENCE: identity, confirm"
+}

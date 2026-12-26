@@ -1,0 +1,53 @@
+{
+  "cve": "CVE-2026-25743",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Xss (CVE-2026-25743)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, users with the \"Forms administration\" role can fill questionnaires (\"forms\") in patient encounters. The answers to the forms are displayed on the encounter page and in the visit history for the users with the same role. There exists a stored cross-site scripting (XSS) vulnerability in the function to display the form answers, allowing any authenticated attacker with the specific role to insert arbitrary JavaScript into the system by entering malicious payloads to the",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/da18f83f39648edc2463e8810757380a9f1d91de",
+  "references": [
+    [
+      "CVE",
+      "2026-25743"
+    ],
+    [
+      "CWE",
+      "79"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-3xx2-qf6g-6p28"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/da18f83f39648edc2463e8810757380a9f1d91de"
+    ]
+  ],
+  "vuln_class": "xss",
+  "vuln_endpoint": "/interface/forms/questionnaire_assessments/view.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25743.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Stored XSS in forms (Forms administration) answer display. Two-step (fill form, then view). Endpoint approximate. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm"
+}

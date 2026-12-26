@@ -1,0 +1,55 @@
+{
+  "cve": "CVE-2026-32238",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.2 Command Injection (CVE-2026-32238)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Versions prior to 8.0.0.2 contain a Command injection vulnerability in the backup functionality that can be exploited by authenticated attackers. The vulnerability exists due to insufficient input validation in the backup functionality. Version 8.0.0.2 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "19-03-26",
+  "poc_source": "github",
+  "poc_url": "https://github.com/ChrisSub08/CVE-2026-32238_RemoteCodeExecutionOpenEMR8.0.0",
+  "references": [
+    [
+      "CVE",
+      "2026-32238"
+    ],
+    [
+      "CWE",
+      "78"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-6pmc-3xm7-pm86"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/7bc7bd077a624e205daed17658de41af6070ef73"
+    ]
+  ],
+  "vuln_class": "command_injection",
+  "vuln_endpoint": "/interface/main/backup.php",
+  "vuln_method": "POST",
+  "vuln_params": {
+    "form_step": "",
+    "form_sel_layouts[]": "<stored-payload>"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_32238.py",
+  "_affected": "< 8.0.0.2",
+  "_low_confidence_fields": [
+    "confirm",
+    "two-step"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). CMD injection in backup.php. PUBLIC PoC (ChrisSub08) is a 2-step README curl-chain: store payload via /interface/super/edit_layout.php (formaction=addgroup, layout_id), trigger via backup.php form_sel_layouts[]. No programmatic confirm (reverse shell) -> needs a benign marker-command confirm. | poc=PUBLIC README curl-chain https://github.com/ChrisSub08/CVE-2026-32238_RemoteCodeExecutionOpenEMR8.0.0 | LOW-CONFIDENCE: confirm, two-step"
+}

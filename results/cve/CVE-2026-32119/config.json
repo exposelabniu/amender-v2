@@ -1,0 +1,53 @@
+{
+  "cve": "CVE-2026-32119",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.2 Xss (CVE-2026-32119)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to 8.0.0.2, DOM-based stored XSS in the jQuery SearchHighlight plugin (`library/js/SearchHighlight.js`) allows an authenticated user with encounter form write access to inject arbitrary JavaScript that executes in another clinician's browser session when they use the search/find feature on the Custom Report page. The plugin reverses server-side HTML entity encoding by reading decoded text from DOM text nodes, concatenating it into a raw HTML string, and passing it to jQuery's `$()` co",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "19-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/70a41122c6d75ebcd219ba2a2535e93a6c188151",
+  "references": [
+    [
+      "CVE",
+      "2026-32119"
+    ],
+    [
+      "CWE",
+      "79"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-q283-5j7f-r6hp"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/70a41122c6d75ebcd219ba2a2535e93a6c188151"
+    ]
+  ],
+  "vuln_class": "xss",
+  "vuln_endpoint": "/interface/reports/custom_report.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "clinician",
+  "default_username": "clinician",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_32119.py",
+  "_affected": "< 8.0.0.2",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). DOM stored XSS in SearchHighlight.js on Custom Report find feature. DOM-based; hard to confirm server-side. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm"
+}

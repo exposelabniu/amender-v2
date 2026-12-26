@@ -1,0 +1,55 @@
+{
+  "cve": "CVE-2026-33910",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0.3 Sqli (CVE-2026-33910)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Versions up to and including 8.0.0.2 contain a SQL injection vulnerability in the patient selection feature that can be exploited by authenticated attackers. The vulnerability exists due to insufficient input validation in the patient selection feature. Version 8.0.0.3 contains a patch.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-03-26",
+  "poc_source": "github",
+  "poc_url": "https://github.com/ChrisSub08/CVE-2026-33910_SqlInjectionVulnerabilityOpenEMR8.0.0.2",
+  "references": [
+    [
+      "CVE",
+      "2026-33910"
+    ],
+    [
+      "CWE",
+      "89"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-x32c-xj5g-7jx7"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/73db3264aed253684532839380cae3b0a56c83d2"
+    ]
+  ],
+  "vuln_class": "sqli",
+  "vuln_endpoint": "/interface/main/finder/patient_select.php",
+  "vuln_method": "GET",
+  "vuln_params": {
+    "from_page": "",
+    "report_id": "0",
+    "findBy": "Any"
+  },
+  "confirm_pattern": "error in your SQL syntax",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_33910.py",
+  "_affected": "< 8.0.0.3",
+  "_low_confidence_fields": [
+    "two-step"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). SQLi via getByPatientDemographics() in patient.inc.php. PUBLIC PoC (ChrisSub08) 2-step README curl-chain: inject via /interface/super/edit_layout.php (formaction=addfield, layout_id=DEM, newid=<payload>) then trigger GET patient_select.php. Confirm = MariaDB syntax error. | poc=PUBLIC README curl-chain https://github.com/ChrisSub08/CVE-2026-33910_SqlInjectionVulnerabilityOpenEMR8.0.0.2 | LOW-CONFIDENCE: two-step"
+}

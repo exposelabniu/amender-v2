@@ -1,0 +1,53 @@
+{
+  "cve": "CVE-2026-24487",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Authz Bypass (CVE-2026-24487)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, an authorization bypass vulnerability in the FHIR CareTeam resource endpoint allows patient-scoped FHIR tokens to access care team data for all patients instead of being restricted to only the authenticated patient's data. This could potentially lead to unauthorized disclosure of Protected Health Information (PHI), including patient-provider relationships and care team structures across the entire system. The issue occurs because the `FhirCareTeamService` does not im",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/5ce10a3961b73862aaf31eb30044ffe1018465cc",
+  "references": [
+    [
+      "CVE",
+      "2026-24487"
+    ],
+    [
+      "CWE",
+      "284"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-4frq-f657-hwrc"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/5ce10a3961b73862aaf31eb30044ffe1018465cc"
+    ]
+  ],
+  "vuln_class": "authz_bypass",
+  "vuln_endpoint": "/apis/default/fhir/CareTeam",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_24487.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "confirm",
+    "identity"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). FHIR CareTeam: patient-scoped token reads all patients' care teams. Needs FHIR/OAuth patient token (not a first-class lab identity). | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, confirm, identity"
+}

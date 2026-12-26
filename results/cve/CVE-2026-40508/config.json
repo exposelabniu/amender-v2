@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-40508",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.3.0 Xss (CVE-2026-40508)",
+  "description": "OpenEMR before 8.3.0 contains a stored cross-site scripting vulnerability in the patient portal template import handler that allows authenticated attackers with Forms Administration permissions to upload template files containing arbitrary HTML or JavaScript. Attackers can inject malicious scripts through the template upload functionality, which are stored without sanitization and execute in the browser of any other Forms Administration user who views the template in the HTML editor.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "19-08-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/ba316dd1d8de1291102da3f20f64240729ff899e",
+  "references": [
+    [
+      "CVE",
+      "2026-40508"
+    ],
+    [
+      "CWE",
+      "79"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-5293-8q47-cf44"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/ba316dd1d8de1291102da3f20f64240729ff899e"
+    ]
+  ],
+  "vuln_class": "xss",
+  "vuln_endpoint": "/portal/import_template.php",
+  "vuln_method": "POST",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_40508.py",
+  "_affected": "< 8.3.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm",
+    "identity"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Stored XSS via portal template file upload (Forms Administration). Rendered in HTML editor for other admins. Two-step. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm, identity"
+}

@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-24908",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Sqli (CVE-2026-24908)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, an SQL injection vulnerability in the Patient REST API endpoint allows authenticated users with API access to execute arbitrary SQL queries through the `_sort` parameter. This could potentially lead to database access, PHI (Protected Health Information) exposure, and credential compromise. The issue occurs when user-supplied sort field names are used in ORDER BY clauses without proper validation or identifier escaping. Version 8.0.0 fixes the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/943e23cad6e979f87cdf168807fce2a7b32dd194",
+  "references": [
+    [
+      "CVE",
+      "2026-24908"
+    ],
+    [
+      "CWE",
+      "89"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-rcc2-45v3-qmqm"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/943e23cad6e979f87cdf168807fce2a7b32dd194"
+    ]
+  ],
+  "vuln_class": "sqli",
+  "vuln_endpoint": "/apis/default/api/patient",
+  "vuln_method": "GET",
+  "vuln_params": {
+    "_sort": "(SELECT 1 FROM amndr_no_such_tbl_x7)"
+  },
+  "confirm_pattern": "SQL Statement failed",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_24908.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "identity",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Patient REST API _sort ORDER BY injection; needs API bearer token (identity approximated as admin). | poc=synth-from-scratch | LOW-CONFIDENCE: identity, confirm"
+}

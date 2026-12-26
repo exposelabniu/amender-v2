@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-25745",
+  "module_type": "auxiliary",
+  "name": "OpenEMR <= 8.0.0 Idor (CVE-2026-25745)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. In versions up to and including 8.0.0, the message/note update endpoint (e.g. PUT or POST) updates by message/note ID only and does not verify that the message belongs to the current patient (or that the user is allowed to edit that patient\u2019s notes). An authenticated user with notes permission can modify any patient\u2019s messages by supplying another message ID. Commit 92a2ff9eaaa80674b3a934a6556e35e7aded5a41 contains a fix for the issue.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "18-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/92a2ff9eaaa80674b3a934a6556e35e7aded5a41",
+  "references": [
+    [
+      "CVE",
+      "2026-25745"
+    ],
+    [
+      "CWE",
+      "639"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-jm78-x5p7-52qh"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/92a2ff9eaaa80674b3a934a6556e35e7aded5a41"
+    ]
+  ],
+  "vuln_class": "idor",
+  "vuln_endpoint": "/apis/default/api/patient/1/message",
+  "vuln_method": "POST",
+  "vuln_params": {
+    "id": "<other-message-id>"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "lowpriv",
+  "default_username": "lowpriv",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25745.py",
+  "_affected": "<= 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). Message/note update by id only, no patient ownership check (commit 92a2ff9). Destructive -> seeded throwaway. Build-only patched ref 8.0.0.1. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, confirm"
+}

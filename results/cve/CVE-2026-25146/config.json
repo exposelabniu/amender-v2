@@ -1,0 +1,52 @@
+{
+  "cve": "CVE-2026-25146",
+  "module_type": "auxiliary",
+  "name": "OpenEMR >= 5.0.2 < 8.0.0 Info Disclosure (CVE-2026-25146)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. From 5.0.2 to before 8.0.0, there are (at least) two paths where the gateway_api_key secret value is rendered to the client in plaintext. These secret keys being leaked could result in arbitrary money movement or broad account takeover of payment gateway APIs. This vulnerability is fixed in 8.0.0.",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "03-03-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/fe6341496dc82d5b4f5a3f35891bb2e2481f3b25",
+  "references": [
+    [
+      "CVE",
+      "2026-25146"
+    ],
+    [
+      "CWE",
+      "200"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-2hq8-wc73-jvvq"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/fe6341496dc82d5b4f5a3f35891bb2e2481f3b25"
+    ]
+  ],
+  "vuln_class": "info_disclosure",
+  "vuln_endpoint": "/interface/practice/gateway_edit.php",
+  "vuln_method": "GET",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25146.py",
+  "_affected": ">= 5.0.2 < 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). gateway_api_key rendered in plaintext in >=2 views. Exact endpoint not named; confirm = key value present in HTML. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, confirm"
+}

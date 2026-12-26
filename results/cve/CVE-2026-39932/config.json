@@ -1,0 +1,50 @@
+{
+  "cve": "CVE-2026-39932",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.2.0 Command Injection (CVE-2026-39932)",
+  "description": "OpenEMR through 8.2.0 contains a remote code execution vulnerability in the document category tree component (library/classes/Tree.class.php) that allows authenticated administrators to execute arbitrary operating system commands by injecting PHP payloads into the categories database table. Attackers can chain arbitrary SQL execution to alter the id column type to VARCHAR and insert a malicious PHP payload, which is then executed via an unsanitized eval() call whenever any page instantiates CategoryTree, including unauthenticated and low-privilege pages, resulting in command execution as the w",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "03-08-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://www.vulncheck.com/advisories/openemr-remote-code-execution-via-categorytree-eval-injection",
+  "references": [
+    [
+      "CVE",
+      "2026-39932"
+    ],
+    [
+      "CWE",
+      "78"
+    ],
+    [
+      "URL",
+      "https://www.vulncheck.com/advisories/openemr-remote-code-execution-via-categorytree-eval-injection"
+    ]
+  ],
+  "vuln_class": "command_injection",
+  "vuln_endpoint": "",
+  "vuln_method": "POST",
+  "vuln_params": {},
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "admin",
+  "default_username": "admin",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_39932.py",
+  "_affected": "< 8.2.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "params",
+    "confirm",
+    "method"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). RCE in Tree.class.php via eval() of PHP payload stored in categories table (chained from arbitrary SQL + column-type alter). No single HTTP endpoint; triggered on any CategoryTree instantiation. | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, params, confirm, method"
+}

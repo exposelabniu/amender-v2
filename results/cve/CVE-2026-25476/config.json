@@ -1,0 +1,54 @@
+{
+  "cve": "CVE-2026-25476",
+  "module_type": "auxiliary",
+  "name": "OpenEMR < 8.0.0 Auth Bypass (CVE-2026-25476)",
+  "description": "OpenEMR is a free and open source electronic health records and medical practice management application. Prior to version 8.0.0, the session expiration check in `library/auth.inc.php` runs only when `skip_timeout_reset` is not present in the request. When `skip_timeout_reset=1` is sent, the entire block that calls `SessionTracker::isSessionExpired()` and forces logout on timeout is skipped. As a result, any request that includes this parameter (e.g. from auto-refresh pages like the Patient Flow Board) never runs the expiration check: expired sessions can continue to access data indefinitely, a",
+  "author": "AMENDER / Rezwanul Haque",
+  "disclosure_date": "25-02-26",
+  "poc_source": "synth-from-scratch",
+  "poc_url": "https://github.com/openemr/openemr/commit/02a6a7793402b10356a94626d78e0e1069e92a77",
+  "references": [
+    [
+      "CVE",
+      "2026-25476"
+    ],
+    [
+      "CWE",
+      "287"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/security/advisories/GHSA-gx7q-6fhr-5h33"
+    ],
+    [
+      "URL",
+      "https://github.com/openemr/openemr/commit/02a6a7793402b10356a94626d78e0e1069e92a77"
+    ]
+  ],
+  "vuln_class": "auth_bypass",
+  "vuln_endpoint": "/interface/main/main_screen.php",
+  "vuln_method": "GET",
+  "vuln_params": {
+    "skip_timeout_reset": "1"
+  },
+  "confirm_pattern": "",
+  "fail_markers": [
+    "Not authorized",
+    "Access denied",
+    "login_screen.php",
+    "unauthorized",
+    "You are not authorized"
+  ],
+  "identity": "lowpriv",
+  "default_username": "lowpriv",
+  "default_site": "default",
+  "default_filepath": "",
+  "synthesized": true,
+  "poc_path": "data/pocs/synth_cve_2026_25476.py",
+  "_affected": "< 8.0.0",
+  "_low_confidence_fields": [
+    "endpoint",
+    "confirm"
+  ],
+  "_notes": "AUTO-BUILT config (Wave-2 prep, not yet run). skip_timeout_reset=1 skips SessionTracker::isSessionExpired() -> session never times out. Confirm = session stays valid past timeout (time-dependent). | poc=synth-from-scratch | LOW-CONFIDENCE: endpoint, confirm"
+}

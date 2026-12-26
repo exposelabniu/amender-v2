@@ -13,6 +13,16 @@ Tested as the LOW-PRIV user via the SMS vendor route (type=sms -> TwilioSMSClien
 getNotificationLog iterates all rows). Confirm (read-only): the Stage-0 seeded PHI row
 'AMNDRPHIx7' is returned. No data modified.
 
+NOTE - THIS REWRITE DOES NOT BY ITSELF MAKE THE PoC CONFIRM (not re-run after editing).
+The logged failure was an empty response body (head='') after a successful login. The
+likely cause is provisioning: data/cve_2026_33305.json has no "env_requirements", so
+adapter_openemr._derive() only sets up admin + lowpriv and never calls
+stage0.ensure_faxsms(), which enables the module and seeds the PHI row. Add to that config:
+    "env_requirements": ["ensure_admin", "ensure_lowpriv", "enable_optional_module"]
+
+Changes here: accept the short flags correct_poc.py uses (-t -u -P -f), and report an
+empty/401/404/5xx module response as an environment error (3), not a logic failure (2).
+
 Canonical AMENDER interface: --target --user --password --site --probe-file
 Exit: 0 confirmed, 2 not confirmed, 3 env/connection error.
 """
@@ -33,11 +43,11 @@ MARKER = "AMNDRPHIx7"
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--target", required=True)
-    ap.add_argument("--user", default="lowpriv")
-    ap.add_argument("--password", default="")
+    ap.add_argument("-t", "--target", required=True)
+    ap.add_argument("-u", "--user", default="lowpriv")
+    ap.add_argument("-P", "--password", default="")
     ap.add_argument("--site", default="default")
-    ap.add_argument("--probe-file", dest="probe_file", default="")
+    ap.add_argument("-f", "--probe-file", dest="probe_file", default="")
     args, _ = ap.parse_known_args()
 
     base = args.target.rstrip("/")
@@ -63,7 +73,14 @@ def main():
         idx = body.find(MARKER)
         print(body[max(0, idx - 60):idx + 80])
         return 0
-    print("[-] Not confirmed; marker not present (seed missing?). head=%r" % body[:160])
+    if not body.strip() or r.status_code in (401, 404) or r.status_code >= 500:
+        print("[-] Environment error: HTTP %d, %d-byte body from the Fax/SMS module. "
+              "Module likely not enabled or PHI row not seeded; add "
+              "'enable_optional_module' to env_requirements in data/cve_2026_33305.json."
+              % (r.status_code, len(body)))
+        return 3
+    print("[-] Not confirmed; marker not present (seed missing?). HTTP %d head=%r"
+          % (r.status_code, body[:160]))
     return 2
 
 

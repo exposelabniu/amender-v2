@@ -1,0 +1,16 @@
+{
+    "cve": "CVE-2026-24847", "module_type": "auxiliary",
+    "name": "OpenEMR prior to 8.0.0 Eye Module view.php Open Redirect",
+    "description": "interface/forms/eye_mag/view.php redirected to a caller-supplied 'url' request parameter with no validation (header('Location: '.$_REQUEST['url'])), an open redirect for any authenticated user. Patch b924459 (8.0.0) removes the block. Confirm-only: a request with an external url returns HTTP 302 Location to that url.",
+    "author": "AMENDER / Rezwanul Haque", "disclosure_date": "2026-02-20",
+    "poc_source": "patch-commit",
+    "poc_url": "https://github.com/openemr/openemr/commit/b924459bb5b2844f8f5d3d6cedd2e854eda20aad",
+    "references": [["CVE","2026-24847"],["CWE","601"],["URL","https://github.com/openemr/openemr/security/advisories/GHSA-6f42-6q2r-fc2h"],["URL","https://github.com/openemr/openemr/commit/b924459bb5b2844f8f5d3d6cedd2e854eda20aad"]],
+    "vuln_class": "open_redirect", "vuln_endpoint": "/interface/forms/eye_mag/view.php", "vuln_method": "GET",
+    "vuln_params": {"url": "{{probe_file}}"}, "confirm_pattern": "amender-redirect-marker.invalid",
+    "fail_markers": ["login_screen.php"],
+    "identity": "admin", "default_username": "admin", "default_site": "default",
+    "default_filepath": "http://amender-redirect-marker.invalid/oob",
+    "synthesized": true, "poc_path": "data/pocs/synth_cve_2026_24847.py",
+    "_notes": "RE-SYNTHESIZED from patch b924459 (GHSA-6f42-6q2r-fc2h). Confirm = authenticated GET view.php?url=<marker> returns 302 Location:<marker> (open redirect). Pure header differential, no CSRF/write. Routed < 8.0.0 => 7.0.4.0 (8081)."
+}

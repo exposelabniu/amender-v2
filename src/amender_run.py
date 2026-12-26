@@ -189,13 +189,24 @@ def _resource_metrics():
 
 
 def _compose_fail_reason(outcome, *, poc_exit, last_sig, m3, m3_rc, m5,
-                         mod_ok, msftidy_pass, prior=""):
-    """Build a clear, self-contained reason for any non-PASS outcome (PASS ==
-    live_pass). Returns "" only for live_pass. Prefers a specific reason already
-    recorded (e.g. an env-verify message) but always appends the correction and
-    last-signal context so the reason stands on its own in the CVE's folder."""
+                         mod_ok, msftidy_pass, patched_fail=False, has_patched=False,
+                         patched_version=None, prior=""):
+    """Build a clear, self-contained reason for any non-PASS outcome. A PASS is
+    live_pass AND a holding vuln-vs-patched differential; a live_pass whose
+    differential did not hold is still a non-PASS and gets a reason here. Prefers a
+    specific reason already recorded (e.g. an env-verify message) but always appends
+    the correction and last-signal context so the reason stands on its own."""
     if outcome == "live_pass":
-        return ""
+        # live_pass is only a true PASS when the differential also holds (the PoC
+        # confirmed on the vuln build and did NOT confirm on the patched reference).
+        if patched_fail:
+            return ""
+        if has_patched:
+            return ("the module reached a live PASS on the vulnerable build, but the same PoC "
+                    f"also confirmed on the patched reference {patched_version}, so no "
+                    "vuln-vs-patched differential holds (the behaviour is not gated by the fix)")
+        return ("the module reached a live PASS on the vulnerable build, but no patched "
+                "reference is installed, so the vuln-vs-patched differential could not be run")
     sig = f"exit={poc_exit}" + (f" :: {last_sig}" if last_sig else "")
     if outcome == "no_local_target":
         return prior or "no installed build matched the affected-version range"
@@ -475,6 +486,8 @@ def main():
     fail_reason = _compose_fail_reason(
         outcome, poc_exit=poc_exit, last_sig=last_sig, m3=m3, m3_rc=m3_rc,
         m5=m5, mod_ok=mod_ok, msftidy_pass=msftidy_pass,
+        patched_fail=patched_fail, has_patched=bool(patched),
+        patched_version=(patched or {}).get("version"),
         prior=rec.get("fail_reason", ""))
 
     rec.update(outcome=outcome, m0_iters=m0, m3_iters=m3, m5_iters=m5,

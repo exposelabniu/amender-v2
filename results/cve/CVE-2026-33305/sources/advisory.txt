@@ -1,0 +1,42 @@
+CVE-2026-33305 — OpenEMR FaxSMS Module Authorization Bypass (CWE-862, CWE-696)
+Affected: OpenEMR prior to 8.0.0.2
+Disclosed: 2026-04-15
+CVSS 3.1: 5.4 (Medium)
+
+References:
+  - NVD: https://nvd.nist.gov/vuln/detail/CVE-2026-33305
+  - Patch: https://github.com/openemr/openemr/commit/edb65936e259b2625e8eea4628316c4577cb2a11
+  - Advisory: https://github.com/openemr/openemr/security/advisories/GHSA-r973-h5cq-35rc
+
+Mechanism:
+  The AppDispatch constructor in oe-module-faxsms runs any method named in the
+  _ACTION_COMMAND parameter and then exits, BEFORE the calling page's ACL check
+  (verifyAcl()) can run. This allows any authenticated user to invoke controller
+  methods regardless of their ACL permissions.
+
+Vulnerable Endpoints:
+  - /interface/modules/custom_modules/oe-module-faxsms/messageUI.php
+  - /interface/modules/custom_modules/oe-module-faxsms/contact.php
+  - /interface/modules/custom_modules/oe-module-faxsms/setup.php
+  - /interface/modules/custom_modules/oe-module-faxsms/index.php
+
+HTTP Method: GET
+
+Request Parameters:
+  - _ACTION_COMMAND: the method to invoke (e.g., getNotificationLog, saveSetup)
+  - type: module type (e.g., sms)
+  - datefrom, dateto: date range for getNotificationLog
+
+Data Disclosed:
+  getNotificationLog() returns rows from notification_log table: patient IDs,
+  appointment timestamps, patient names, and notification message text (PHI).
+
+Proof-of-Concept:
+  1. Log in as any authenticated user (no special ACL required)
+  2. Send GET request with session cookie:
+     GET /interface/modules/custom_modules/oe-module-faxsms/messageUI.php?type=sms&_ACTION_COMMAND=getNotificationLog&datefrom=2020-01-01&dateto=2030-12-31
+  3. Response contains HTML table rows from notification_log with patient data
+
+Note: Requires FaxSMS module to be installed and enabled. If notification_log
+is empty, response will be empty but authorization bypass is still present
+(no "Not Authorised" error).

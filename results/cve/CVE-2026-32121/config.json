@@ -1,0 +1,20 @@
+{
+  "cve": "CVE-2026-32121",
+  "module_type": "auxiliary",
+  "author": "AMENDER / Rezwanul Haque",
+  "references": [["CVE", "2026-32121"]],
+  "poc_source": "patch-grounded synthesis",
+  "poc_url": "OpenEMR 8.2.0 fix: portal/sign/assets/signer_api.js .html(signerName) -> .empty().append($(\"<b>\").text(signerName))",
+  "vuln_class": "xss",
+  "chosen_target": "http://127.0.0.1:8085",
+  "chosen_version": "8.0.0.0",
+  "patched_ref_version": "8.2.0",
+  "vuln_endpoint": "portal/sign/assets/signer_api.js (client sink); data via portal/sign/lib/show-signature.php mode=fetch_info",
+  "vuln_method": "GET (module, read-only); real sink is client-side jQuery .html()",
+  "vuln_params": "signerName = CONCAT(fname,lname) from patient_data/users, unescaped",
+  "confirm_pattern": "signer_api.js contains labelName').html( + signerName (vuln); .text(signerName) (patched)",
+  "trigger_chain": "options.inc.php data_type 41/42 emits img[data-action=fetch_signature] in staff LBF form -> click -> show-signature.php fetch_info returns unsanitised name -> callModal() .html() DOM XSS",
+  "live_confirm": "DOM execution proven headless via src/browser_confirm.py: seeded LBF 'LBFamndr' patient-signature field + poisoned patient 1001 name <img src=x onerror=alert('AMNDR32121XSS')>; marker executed on 8085, inert (.text escaped) on 8086. All fixture tables under snapshot/restore, 0 residue.",
+  "module_path": "modules/auxiliary/openemr_cve_2026_32121_xss.rb",
+  "_notes": "DOM-based stored XSS. Module is read-only: it fingerprints the shipped vulnerable sink and never sends the name-leaking fetch_info POST (which would INSERT an onsite_signatures row). Staff context only (isPortal=0); in portal context the patient-signature click early-returns via getSignature."
+}

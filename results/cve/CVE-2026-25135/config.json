@@ -1,0 +1,20 @@
+{
+  "cve": "CVE-2026-25135",
+  "module_type": "confirmed PoC pipeline (data/pocs/confirm_cve_2026_25135.py)",
+  "author": "AMENDER / Rezwanul Haque",
+  "references": [["CVE", "2026-25135"]],
+  "poc_source": "patch-diff + working backend-services pipeline",
+  "poc_url": "OpenEMR 8.0.0.0 adds FhirLocationService::export() override (patient-compartment filter for Group export)",
+  "vuln_class": "info_disclosure",
+  "chosen_target": "http://127.0.0.1:8081",
+  "chosen_version": "7.0.4.0",
+  "patched_ref_version": "8.0.0.0",
+  "vuln_endpoint": "GET /apis/default/fhir/Group/{id}/$export (backend-services system token)",
+  "mechanism": "FhirBulkExportDomainResourceTrait::export() only applies the Group cohort patient-filter when the service instanceof IPatientCompartmentResourceService. FhirLocationService is NOT a patient-compartment service, so on 7.0.4.0 the Group export skips the cohort filter and getAll() returns ALL Location/facility resources (out-of-cohort). 8.0.0.0 adds FhirLocationService::export() that filters by $job->getPatientUuidsToExport() (and returns nothing for an empty cohort).",
+  "infra_resolved": "backend-services system token on BOTH builds: (1) aud must equal site_addr_oath host (localhost, not 127.0.0.1) else private_key_jwt fails invalid_client; (2) Group/$export requires the explicit scope system/Group.$export (the resource wildcard system/*.$export only satisfies the System-level /$export route); (3) output NDJSON is written as FHIR Binary/Document files (readable off disk under sites/.../documents/system-fhir-export).",
+  "cohort_fixture": "provider 'clinician' given an NPI + a uuid_mapping row (resource='Group', target_uuid=user.uuid) => a FHIR Group whose members are patients with patient_data.providerID = that user; patient 1001 paneled in-cohort; out-of-cohort facility 'AMNDR-OUT-25135'.",
+  "confirm_pattern": "patch diff + source mechanism; async Group $export pipeline runs 202->200 on both builds",
+  "behavioral_blocker": "Location bulk-export writes 0 records in this lab even for a SYSTEM-level $export (a build-independent getAll/_lastUpdated search artifact in the Location export path), so the out-of-cohort NDJSON count differential could not be surfaced. Documented, not faked.",
+  "module_path": "data/pocs/confirm_cve_2026_25135.py",
+  "_notes": "No destructive actions. Fixture tables snapshot/restored; all bulk-export output rows/files purged (0 residue). oauth_backend.py reused for the system token."
+}

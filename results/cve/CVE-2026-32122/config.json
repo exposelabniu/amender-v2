@@ -1,0 +1,36 @@
+{
+    "cve": "CVE-2026-32122",
+    "edb": "",
+    "module_type": "auxiliary",
+    "name": "OpenEMR prior to 8.0.0.1 Claim File Tracker AJAX Missing Authorization",
+    "description": "Missing function-level authorization (CWE-862) in OpenEMR prior to 8.0.0.1. The Claim File Tracker UI (interface/billing/billing_tracker.php) enforces the acct/eob|bill ACL, but its data backend library/ajax/billing_tracker_ajax.php enforces only a CSRF token with no ACL. Any authenticated user can read billing claim-file metadata (x12 partners, filenames, claim IDs, transmission status).",
+    "author": "AMENDER / Rezwanul Haque",
+    "disclosure_date": "2026-03-11",
+    "poc_source": "synthesized",
+    "poc_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-32122",
+    "poc_path": "data/pocs/synth_cve_2026_32122.py",
+    "references": [
+        ["CVE", "2026-32122"],
+        ["CWE", "862"],
+        ["URL", "https://nvd.nist.gov/vuln/detail/CVE-2026-32122"]
+    ],
+    "vuln_class": "authz_bypass",
+    "vuln_endpoint": "/library/ajax/billing_tracker_ajax.php",
+    "vuln_method": "GET",
+    "csrf": true,
+    "csrf_token_source": "/interface/main/finder/dynamic_finder.php",
+    "vuln_params": {
+        "csrf_token_form": "{{csrf}}"
+    },
+    "auth_endpoint": "/interface/main/main_screen.php?auth=login&site={{site}}",
+    "auth_method": "POST",
+    "confirm_pattern": "{\"data\"",
+    "fail_markers": ["login_screen.php", "csrfNotVerified", "not authorized", "Access denied"],
+    "default_username": "lowpriv",
+    "default_password": "",
+    "default_site": "default",
+    "target_uri": "/",
+    "identity": "lowpriv",
+    "synthesized": true,
+    "_notes": "Routed to 8081 (7.0.4.0, <8.0.0.1). Differential confirm (read-only): billing_tracker.php UI ACL-denies low-priv, but billing_tracker_ajax.php returns valid JSON {\"data\":...} to the same low-priv user (CSRF-only, no ACL) -> missing function-level access control. Data may be empty on a lab with no claim files; the endpoint serving an unauthorized role is the bug. Two-phase login + session csrf_token_form."
+}

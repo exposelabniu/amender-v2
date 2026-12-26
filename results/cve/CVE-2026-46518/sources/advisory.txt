@@ -1,0 +1,45 @@
+# CVE-2026-46518 Advisory
+# Source: NVD + GitHub Security Advisory GHSA-4gh4-q39r-45wf
+# Fetched: 2026-11-18
+
+## Summary
+Before OpenEMR 8.0.0.1, the prescription CSS/HTML multi-print feature has a stored XSS flaw.
+A patient portal user can run arbitrary JavaScript in a clinician browser session.
+
+## CWE IDs
+- CWE-79 (Cross-Site Scripting)
+- CWE-862 (Missing Authorization)
+
+## CVSS Scores
+- CVSS 3.1 (GitHub): 7.7 HIGH - CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N
+- CVSS 3.1 (NVD Primary): 8.7 HIGH - CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N
+
+## Affected Versions
+OpenEMR versions prior to 8.0.0.1
+
+## Vulnerability Details
+Two issues combine:
+1. Missing output encoding - Patient name/address echoed without HTML escaping
+   in multiprintcss_header() function.
+2. Audit bypass - Portal patients can write demographics via PUT:api/patient/(:num)
+   bypassing staff review workflow.
+
+### Vulnerable Files
+- controllers/C_Prescription.class.php multiprintcss_header() lines 576, 584
+- library/classes/Patient.class.php get_name_display() line 73
+
+### Injection Path
+PUT api/patient/<id> with XSS payload in fname field, bypasses audit.
+
+### Trigger Path
+Clinician opens prescription CSS/HTML Print (multi) view, payload executes.
+
+## PoC Steps
+1. Log in to portal as patient
+2. GET api/patientdata to get patient id
+3. PUT api/patient/<id> with XSS payload in fname
+4. Clinician views prescription print, script executes
+
+## References
+- https://github.com/openemr/openemr/security/advisories/GHSA-4gh4-q39r-45wf
+- https://nvd.nist.gov/vuln/detail/CVE-2026-46518

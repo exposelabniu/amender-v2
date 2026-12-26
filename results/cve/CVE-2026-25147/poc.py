@@ -16,13 +16,20 @@ whether B's distinctive name leaks. Vuln -> pid becomes B; patched -> stays A.
 Tests the single target given by --target; run it once per build for the differential.
 Exit codes: 0 confirmed, 2 not confirmed (or baseline unreadable), 3 environment error.
 
-STATUS: restored from git HEAD after a prose reply was saved over this file (the SyntaxError).
-The exploit logic is unchanged, and this restored copy has not been re-run.
+STATUS: NO LOGIC CHANGE in this correction pass; only this docstring was updated. No defect was
+found in the exploit logic. results/cve/CVE-2026-25147/attempts.jsonl (2026-12-25T06:55:37Z)
+logs this PoC run directly against 7.0.4.0 on :8087 with exit 0, pid 925148 adopted and the
+victim name leaked. It was not re-run during this pass (execution was not approved).
 
-NOTE: "confirm_pattern" in data/cve_2026_25147.json is a prose description, and run_poc.py
-requires it verbatim in the output. This PoC deliberately does not echo it, so run_poc.py
-reports FAIL on every build (patched included, which makes patched_fail meaningless) until
-that field is set to a real marker, e.g. "[+] CONFIRMED: CVE-2026-25147".
+LIKELY CAUSE OF "[M1] Verdict: FAIL": run_poc.py exits 2 for any unconfirmed verdict, even when
+the PoC itself exits 0, so "PoC exited 2" is the runner's code and not necessarily this
+script's. "confirm_pattern" in data/cve_2026_25147.json is a prose description, and run_poc.py
+requires it verbatim in the output. This PoC deliberately does not echo it: a hardcoded copy
+would prove nothing, and the text also asserts a patched-build result that one run cannot test.
+
+ACTION NEEDED (outside this file): set confirm_pattern to a real marker, e.g.
+"[+] CONFIRMED: CVE-2026-25147". Until then run_poc.py reports FAIL on every build, patched
+included, so any recorded patched_fail=true for this CVE is not evidence of a differential.
 """
 import argparse, os, re, sys, traceback
 from pathlib import Path
